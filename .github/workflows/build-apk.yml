@@ -10,13 +10,19 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: android-actions/setup-android@v3
+        with: { distribution: temurin, java-version: '21' }
+      # SDK از قبل روی رترهای GitHub نصب است؛ فقط پلتفرم/ابزار مطمئن را تضمین می‌کنیم
+      - name: Ensure Android SDK components
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+          sdkmanager --list_installed | grep -E "platforms;android-35|build-tools;35" || true
       - run: npm ci || npm install
       - run: npm run build
       - run: npx cap add android || true
       - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: Shiafigaran-debug-apk
