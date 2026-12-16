@@ -11,6 +11,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -57,3 +59,19 @@ jobs:
           name: FortAI-debug-apk
           path: FortAI-debug.apk
           retention-days: 30
+
+      - name: Publish direct-download APK release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0-beta"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" FortAI-debug.apk --clobber
+          else
+            gh release create "$TAG" FortAI-debug.apk \
+              --target "$GITHUB_SHA" \
+              --title "Fort AI v1.0.0-beta (Android APK)" \
+              --notes "نسخه آماده نصب اندروید اپلیکیشن **Fort AI** (هوش مصنوعی خودآموز تحلیل و ترید کریپتو). فایل \`FortAI-debug.apk\` را مستقیم دانلود و روی گوشی اندروید نصب کنید." \
+              --prerelease
+          fi
