@@ -1,0 +1,9 @@
+{
+  "appId": "com.shiafigaran.game",
+  "appName": "شیاف‌گیران خانه",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}
