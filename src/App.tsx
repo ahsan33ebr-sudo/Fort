@@ -59,6 +59,7 @@ import {
   updateKeepAlive,
 } from './services/nativeBridge';
 import {
+  BALE_PACKAGE_ID,
   createDefaultSettings,
   loadPersistedState,
   saveBrain,
@@ -66,7 +67,7 @@ import {
   saveSettings,
   saveSignals,
 } from './services/storage';
-import { pollTelegramUpdates } from './services/telegram';
+import { pollBaleUpdates, pollTelegramUpdates } from './services/telegram';
 import { formatPrice, formatR, formatUsdt, generateId } from './utils/format';
 import { AnalyzerTab } from './components/AnalyzerTab';
 import { BrainTab } from './components/BrainTab';
@@ -525,8 +526,13 @@ export function App() {
 
       const combined = `${ev.title ?? ''}\n${ev.text ?? ''}`;
       if (cfg.channelKeywords.length > 0) {
-        const lower = `${ev.title ?? ''} ${ev.subText ?? ''} ${ev.text ?? ''}`.toLowerCase();
-        const hit = cfg.channelKeywords.some((kw) => lower.includes(kw.toLowerCase()));
+        const normFa = (s: string) =>
+          s.toLowerCase().replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').trim();
+        const hay = normFa(`${ev.title ?? ''} ${ev.subText ?? ''} ${ev.text ?? ''}`);
+        const hit = cfg.channelKeywords.some((kw) => {
+          const n = normFa(kw);
+          return n.length > 0 && hay.includes(n);
+        });
         if (!hit) return;
       }
 
@@ -538,7 +544,8 @@ export function App() {
         if (first) seenNotifKeysRef.current.delete(first);
       }
 
-      const parsed = parseChannelSignal(combined, ev.title || 'اعلان اندروید', 'notification');
+      const fallbackTitle = ev.packageName === BALE_PACKAGE_ID ? 'کانال بله' : 'اعلان اندروید';
+      const parsed = parseChannelSignal(combined, ev.title || fallbackTitle, 'notification');
       if (parsed) {
         await handleChannelSignal(parsed, true);
       }
@@ -573,6 +580,36 @@ export function App() {
     }
     if (messages.length > 0) {
       pushLog('info', `${messages.length} پیام جدید از تلگرام بررسی شد.`);
+    }
+  }, [handleChannelSignal, pushLog]);
+
+  // Poll Bale Bot API (tapi.bale.ai)
+  const pollBaleNow = useCallback(async () => {
+    const bale = settingsRef.current.bale;
+    if (!bale.botToken.trim()) return;
+    const { messages, nextOffset, error } = await pollBaleUpdates({
+      botToken: bale.botToken,
+      offset: bale.lastUpdateId,
+      channelFilter: bale.channelFilter,
+    });
+    if (error) {
+      pushLog('warning', `خطا در دریافت پیام‌های بله: ${error}`);
+      return;
+    }
+    if (nextOffset !== bale.lastUpdateId) {
+      setSettings((prev) => ({
+        ...prev,
+        bale: { ...prev.bale, lastUpdateId: nextOffset },
+      }));
+    }
+    for (const m of messages) {
+      const parsed = parseChannelSignal(m.text, m.chatTitle, 'bale');
+      if (parsed) {
+        await handleChannelSignal(parsed, true);
+      }
+    }
+    if (messages.length > 0) {
+      pushLog('info', `${messages.length} پیام جدید از بله بررسی شد.`);
     }
   }, [handleChannelSignal, pushLog]);
 
@@ -813,9 +850,12 @@ export function App() {
           }
         }
 
-        // Poll Telegram & pending Android notifications
+        // Poll Telegram, Bale & pending Android notifications
         if (curSettings.telegram.enabled && curSettings.telegram.botToken.trim()) {
           await pollTelegramNow();
+        }
+        if (curSettings.bale.enabled && curSettings.bale.botToken.trim()) {
+          await pollBaleNow();
         }
         if (curSettings.notificationListener.enabled) {
           const pending = await drainPendingSignalNotifications();
@@ -840,6 +880,7 @@ export function App() {
     },
     [
       openSignalFromAnalysis,
+      pollBaleNow,
       pollTelegramNow,
       processIncomingNotification,
       pushLog,
@@ -946,7 +987,7 @@ export function App() {
       setHydrated(true);
       pushLog(
         'info',
-        `Fort AI v1.1 آماده شد · موتور ۱۲ فکتوره (نسل v${data.brain.generation})${
+        `Fort AI v1.2 آماده شد · موتور ۱۲ فکتوره (نسل v${data.brain.generation})${
           data.settings.executionMode === 'paper' && data.settings.risk.autoExecuteAiSignals
             ? ' · ترید خودکار دمو روشن است'
             : ''
@@ -1380,6 +1421,7 @@ export function App() {
             }}
             onExecuteChannelSignal={(parsed) => handleChannelSignal(parsed, false)}
             onPollTelegramNow={pollTelegramNow}
+            onPollBaleNow={pollBaleNow}
           />
         )}
 

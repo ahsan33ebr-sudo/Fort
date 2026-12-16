@@ -23,6 +23,8 @@ const PERSIAN_SYMBOL_MAP: Array<[RegExp, string]> = [
   [/نیر(?=\s|$|\/)/i, 'NEARUSDT'],
   [/پپه/i, 'PEPEUSDT'],
   [/شیبا/i, 'SHIBUSDT'],
+  [/فلوکی/i, 'FLOKIUSDT'],
+  [/بونک/i, 'BONKUSDT'],
   [/آربیتروم/i, 'ARBUSDT'],
   [/اپتیمیزم/i, 'OPUSDT'],
   [/نات[\s‌-]*کوین/i, 'NOTUSDT'],
@@ -142,6 +144,9 @@ export function parseChannelSignal(
 ): ParsedChannelSignal | null {
   if (!rawText || rawText.trim().length < 6) return null;
   const text = toPersianDigitsNormalized(rawText)
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/٫/g, '.')
     .replace(/\u200c/g, ' ')
     .replace(/[–—]/g, '-')
     .trim();
@@ -174,8 +179,8 @@ export function parseChannelSignal(
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
 
-    // Stop Loss line
-    if (/^\s*(?:🛑|❌|⛔|🔴|⚠️|•|-)?\s*(?:stop\s*loss|stoploss|stop|sl|حد\s*ضرر|استاپ(?:\s*لاس)?)\b/i.test(line)) {
+    // Stop Loss line (avoid \b after Persian chars since JS \b only matches ASCII word chars)
+    if (/^\s*(?:🛑|❌|⛔|🔴|⚠️|❗️|•|-|\*)?\s*(?:stop\s*loss|stoploss|stop|sl|حد\s*ضرر|استاپ(?:\s*لاس)?)(?=$|[\s:：=\-0-9])/i.test(line)) {
       const rest = line.replace(/^.*?(?:stop\s*loss|stoploss|stop|sl|حد\s*ضرر|استاپ(?:\s*لاس)?)/i, '');
       const nums = extractNumbers(rest);
       if (nums.length > 0 && stopLoss === null) {
@@ -188,13 +193,18 @@ export function parseChannelSignal(
     }
 
     // Entry line
-    if (/^\s*(?:🎯|📍|🔹|🔸|✅|➡️|•|-)?\s*(?:entry(?:\s*(?:zone|price|points?))?|buy\s*zone|sell\s*zone|ep|ورود|نقطه\s*ورود|محدوده\s*ورود|قیمت\s*ورود|پله\s*ورود)\b/i.test(line)) {
+    if (/^\s*(?:🎯|📍|🔹|🔸|✅|➡️|⚡|•|-|\*)?\s*(?:entry(?:\s*(?:zone|price|points?))?|buy\s*zone|sell\s*zone|ep|ورودی?|نقطه\s*ورود|محدوده\s*ورود|قیمت\s*ورود|پله\s*ورود)(?=$|[\s:：=\-0-9])/i.test(line)) {
       const rest = line.replace(
-        /^.*?(?:entry(?:\s*(?:zone|price|points?))?|buy\s*zone|sell\s*zone|ep|ورود|نقطه\s*ورود|محدوده\s*ورود|قیمت\s*ورود|پله\s*ورود)/i,
+        /^.*?(?:entry(?:\s*(?:zone|price|points?))?|buy\s*zone|sell\s*zone|ep|ورودی?|نقطه\s*ورود|محدوده\s*ورود|قیمت\s*ورود|پله\s*ورود)/i,
         ''
       );
       if (/market|cmp|مارکت|بازار/i.test(rest)) isMarket = true;
-      const nums = extractNumbers(rest);
+      let nums = extractNumbers(rest);
+      if (nums.length === 0 && !isMarket && idx + 1 < lines.length) {
+        if (!/tp|target|تارگت|حد\s*سود|اهداف|هدف|stop|sl|حد\s*ضرر|استاپ/i.test(lines[idx + 1])) {
+          nums = extractNumbers(lines[idx + 1]);
+        }
+      }
       if (nums.length >= 2) {
         const lo = Math.min(nums[0], nums[1]);
         const hi = Math.max(nums[0], nums[1]);
@@ -208,9 +218,9 @@ export function parseChannelSignal(
       continue;
     }
 
-    // Take profit lines (TP1: 3300, Target 1: 3300, TP: 3300 - 3400 - 3500, تارگت 1: 3300)
+    // Take profit lines (TP1: 3300, Target 1: 3300, TP: 3300 - 3400 - 3500, تارگت 1: 3300, هدف 1: 3300)
     const tpMatch = line.match(
-      /(?:take\s*profit\s*\d*|tp\s*\d+|tps?|targets?\s*\d*|تارگت(?:\s*ها|های)?\s*\d*|حد\s*سود\s*\d*|اهداف)\s*[:：\-=)]*\s*(.*)$/i
+      /(?:take\s*profit\s*\d*|tp\s*\d+|tps?|targets?\s*\d*|تارگت(?:\s*ها|های)?\s*\d*|حد\s*سود\s*\d*|اهداف|هدف\s*\d*)\s*[:：\-=)]*\s*(.*)$/i
     );
     if (tpMatch) {
       const nums = extractNumbers(tpMatch[1]);
@@ -245,12 +255,12 @@ export function parseChannelSignal(
 
   // Fallback inline regex search for single-line messages like "ETHUSDT LONG Entry 3200 SL 3100 TP1 3300 TP2 3450"
   if (stopLoss === null) {
-    const m = text.match(/(?:stop\s*loss|sl|حد\s*ضرر|استاپ)\s*[:：=\-]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/i);
+    const m = text.match(/(?:stop\s*loss|sl|حد\s*ضرر|استاپ(?:\s*لاس)?)\s*[:：=\-]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/i);
     if (m) stopLoss = parseNumberToken(m[1]);
   }
   if (entry === null) {
     const m = text.match(
-      /(?:entry|ep|ورود)\s*[:：=\-]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(?:-|to|تا)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))?/i
+      /(?:entry|ep|نقطه\s*ورود|محدوده\s*ورود|قیمت\s*ورود|ورودی?)\s*[:：=\-]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(?:-|to|تا)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))?/i
     );
     if (m) {
       const n1 = parseNumberToken(m[1]);

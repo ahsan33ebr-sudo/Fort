@@ -23,7 +23,7 @@ import {
   isAndroidNative,
   openNotificationListenerSettings,
 } from '../services/nativeBridge';
-import { testTelegramBot } from '../services/telegram';
+import { testBaleBot, testTelegramBot } from '../services/telegram';
 import { formatPrice, formatR, formatUsdt } from '../utils/format';
 
 interface ChannelsTabProps {
@@ -39,9 +39,11 @@ interface ChannelsTabProps {
   }>;
   onExecuteChannelSignal: (parsed: ParsedChannelSignal) => Promise<void>;
   onPollTelegramNow: () => Promise<void>;
+  onPollBaleNow: () => Promise<void>;
 }
 
 const APP_PACKAGES = [
+  { id: 'ir.nasim', label: 'بله (Bale)' },
   { id: 'org.telegram.messenger', label: 'Telegram' },
   { id: 'org.telegram.messenger.web', label: 'Telegram (Direct)' },
   { id: 'org.thunderdog.challegram', label: 'Telegram X' },
@@ -52,9 +54,9 @@ const APP_PACKAGES = [
 
 const SAMPLE_SIGNALS = [
   {
-    label: 'نمونه فارسی (اتریوم)',
-    channel: 'کانال VIP کریپتو',
-    text: `🟢 سیگنال اتریوم (لانگ)\nاهرم: 5x\nورود: 3400 تا 3425\nتارگت 1: 3490\nتارگت 2: 3560\nتارگت 3: 3650\nحد ضرر: 3330`,
+    label: 'نمونه بله (فارسی)',
+    channel: 'کانال سیگنال بله',
+    text: `🟢 سیگنال اتریوم (لانگ)\nاهرم: 5x\nنقطه ورود: ۳۴۰۰ تا ۳۴۲۵\nهدف ۱: ۳۴۹۰\nهدف ۲: ۳۵۶۰\nهدف ۳: ۳۶۵۰\nحد ضرر: ۳۳۳۰`,
   },
   {
     label: 'نمونه انگلیسی (SOL)',
@@ -78,8 +80,9 @@ export function ChannelsTab({
   onVerifyChannelSignal,
   onExecuteChannelSignal,
   onPollTelegramNow,
+  onPollBaleNow,
 }: ChannelsTabProps) {
-  const [channelName, setChannelName] = useState('کانال VIP کریپتو');
+  const [channelName, setChannelName] = useState('کانال سیگنال بله');
   const [rawText, setRawText] = useState(SAMPLE_SIGNALS[0].text);
   const [verification, setVerification] = useState<{
     parsed: ParsedChannelSignal;
@@ -87,6 +90,8 @@ export function ChannelsTab({
     marketPrice: number;
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [baleStatus, setBaleStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [baleTesting, setBaleTesting] = useState(false);
   const [tgStatus, setTgStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [tgTesting, setTgTesting] = useState(false);
   const [keywordInput, setKeywordInput] = useState('');
@@ -106,6 +111,17 @@ export function ChannelsTab({
       setVerification({ parsed: liveParsed, result: res, marketPrice });
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleTestBale = async () => {
+    setBaleTesting(true);
+    setBaleStatus(null);
+    try {
+      const res = await testBaleBot(settings.bale.botToken);
+      setBaleStatus({ ok: res.ok, msg: res.messageFa });
+    } finally {
+      setBaleTesting(false);
     }
   };
 
@@ -175,7 +191,7 @@ export function ChannelsTab({
         </div>
 
         <p className="mt-1 text-[11px] text-slate-400">
-          متن سیگنال هر کانالی را اینجا پیست کنید تا Fort AI آن را استخراج کرده، با ۹ ماژول تحلیل بررسی کند و تأیید یا رد نماید.
+          متن سیگنال هر کانالی (بله، تلگرام و...) را اینجا پیست کنید تا Fort AI آن را استخراج کرده، با ۱۲ ماژول تحلیل بررسی کند و تأیید یا رد نماید.
         </p>
 
         {/* Sample quick chips */}
@@ -210,7 +226,7 @@ export function ChannelsTab({
               setRawText(e.target.value);
               setVerification(null);
             }}
-            placeholder="متن سیگنال تلگرام را اینجا پیست کنید..."
+            placeholder="متن سیگنال بله یا تلگرام را اینجا پیست کنید..."
             className="w-full rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
           />
         </div>
@@ -339,7 +355,7 @@ export function ChannelsTab({
               شنود اعلان اندروید (بدون نیاز به ادمین بودن)
             </h2>
             <p className="mt-1 text-[11px] text-slate-400">
-              پیام‌های کانال‌های سیگنال VIP که در تلگرام، واتساپ یا دیسکورد عضو هستید را مستقیم از نوتیفیکیشن گوشی می‌خواند، با AI می‌سنجد و در صورت تأیید باز می‌کند.
+              پیام‌های کانال‌های سیگنال VIP که در <strong>بله (Bale)</strong>، تلگرام، واتساپ یا دیسکورد عضو هستید را مستقیم از نوتیفیکیشن گوشی می‌خواند، با AI می‌سنجد و در صورت تأیید باز می‌کند.
             </p>
           </div>
           <button
@@ -424,6 +440,9 @@ export function ChannelsTab({
               );
             })}
           </div>
+          <div className="mt-2 rounded-xl border border-teal-500/20 bg-teal-500/5 p-2 text-[10px] leading-relaxed text-teal-100/90">
+            <strong>نکته برای پیام‌رسان بله:</strong> کانال سیگنال را در بله از حالت بی‌صدا (Mute) خارج کنید و در تنظیمات اعلان بله گزینه نمایش متن پیام را روشن بگذارید. نیاز به ادمین بودن نیست!
+          </div>
         </div>
 
         {/* Channel name keywords filter */}
@@ -465,7 +484,92 @@ export function ChannelsTab({
         </div>
       </section>
 
-      {/* 3. Telegram Bot API */}
+      {/* 3. Bale Bot API (tapi.bale.ai) */}
+      <section className="glass-card rounded-2xl border border-teal-500/20 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-teal-200">
+              <Send className="h-4 w-4 text-teal-400" />
+              اتصال مستقیم بازوی بله (Bale Bot API · بدون فیلترشکن)
+            </h2>
+            <p className="mt-1 text-[11px] text-slate-400">
+              اگر خودتان ادمین کانال در بله هستید، از <span className="ltr-num text-slate-200">@BotFather</span> در بله بازو بسازید، آن را ادمین کانال کنید و توکن آن را اینجا بگذارید (متصل به <span className="ltr-num">tapi.bale.ai</span>).
+            </p>
+          </div>
+          <button
+            onClick={() =>
+              onUpdateSettings((prev) => ({
+                ...prev,
+                bale: { ...prev.bale, enabled: !prev.bale.enabled },
+              }))
+            }
+            className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+              settings.bale.enabled ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {settings.bale.enabled ? 'روشن' : 'خاموش'}
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-2">
+          <input
+            type="password"
+            dir="ltr"
+            value={settings.bale.botToken}
+            onChange={(e) =>
+              onUpdateSettings((prev) => ({
+                ...prev,
+                bale: { ...prev.bale, botToken: e.target.value },
+              }))
+            }
+            placeholder="توکن بازوی بله (مثلاً 123456789:xxxxxxxxxxxxxxxx)"
+            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
+          />
+          <input
+            type="text"
+            dir="ltr"
+            value={settings.bale.channelFilter}
+            onChange={(e) =>
+              onUpdateSettings((prev) => ({
+                ...prev,
+                bale: { ...prev.bale, channelFilter: e.target.value },
+              }))
+            }
+            placeholder="فیلتر اختیاری: @channel_username یا شناسه/نام کانال"
+            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
+          />
+        </div>
+
+        <div className="mt-2.5 flex gap-2">
+          <button
+            onClick={handleTestBale}
+            disabled={baleTesting}
+            className="flex-1 rounded-xl border border-teal-500/40 bg-teal-500/15 py-2 text-xs font-bold text-teal-200 disabled:opacity-60"
+          >
+            {baleTesting ? 'در حال تست...' : 'تست اتصال ربات بله'}
+          </button>
+          <button
+            onClick={onPollBaleNow}
+            disabled={!settings.bale.botToken}
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-50"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            دریافت پیام‌ها
+          </button>
+        </div>
+
+        {baleStatus && (
+          <div
+            className={`mt-2 rounded-xl p-2 text-[11px] ${
+              baleStatus.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200'
+            }`}
+          >
+            {baleStatus.msg}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Telegram Bot API */}
       <section className="glass-card rounded-2xl p-4">
         <div className="flex items-start justify-between gap-2">
           <div>

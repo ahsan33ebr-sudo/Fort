@@ -49,6 +49,7 @@ const STATUS_BADGE: Record<TrackedSignal['status'], { label: string; cls: string
 const SOURCE_LABEL: Record<TrackedSignal['source'], string> = {
   ai: 'هوش مصنوعی Fort',
   telegram: 'کانال تلگرام',
+  bale: 'کانال بله',
   notification: 'اعلان اندروید',
   manual: 'ورود دستی/کانال',
 };

@@ -20,7 +20,7 @@ export type DataSourceOrigin = MarketProviderId | 'simulated';
 
 export type ExecutionMode = 'paper' | 'live';
 
-export type SignalSource = 'ai' | 'telegram' | 'notification' | 'manual';
+export type SignalSource = 'ai' | 'telegram' | 'bale' | 'notification' | 'manual';
 
 export type SignalStatus =
   | 'PENDING'
@@ -408,6 +408,7 @@ export interface AppSettings {
   risk: RiskConfig;
   credentials: Record<ExchangeId, ExchangeCredentials>;
   telegram: TelegramConfig;
+  bale: TelegramConfig;
   notificationListener: NotificationListenerConfig;
 }
 

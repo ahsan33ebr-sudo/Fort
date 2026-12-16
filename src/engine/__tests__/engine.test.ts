@@ -36,7 +36,8 @@ import {
   normalizeUserSymbolInput,
 } from '../../services/marketData';
 import * as httpMod from '../../services/http';
-import { createDefaultSettings } from '../../services/storage';
+import { BALE_PACKAGE_ID, createDefaultSettings, DEFAULT_ALLOWED_PACKAGES } from '../../services/storage';
+import { pollBaleUpdates, testBaleBot } from '../../services/telegram';
 import { formatPrice, formatUsdt, priceDecimals, toPersianDigitsNormalized } from '../../utils/format';
 import type { Candle } from '../../types/trading';
 
@@ -428,6 +429,88 @@ describe('Multilingual Signal Parser & Gatekeeper', () => {
     const bad = parseChannelSignal('#ETH/USDT LONG Entry: 3400 SL: 3500 TP1: 3600')!;
     const verdict = verifyChannelSignal(bad, null, 3400);
     expect(verdict.verdict).toBe('REJECT');
+  });
+
+  it('parses Bale Persian signal with multiline entry/SL, Arabic yeh/kaf, and Persian decimal separator', () => {
+    const text = `🟢 سيگنال فلوکی (خريد)
+لوريج: ۴x
+نقطه ورود:
+۰٫۰۰۰۱۸ تا ۰٫۰۰۰۱۹
+هدف ۱: ۰٫۰۰۰۲۱
+هدف ۲: ۰٫۰۰۰۲۴
+استاپ لاس:
+۰٫۰۰۰۱۶۵`;
+    const parsed = parseChannelSignal(text, 'کانال سیگنال بله', 'bale');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.source).toBe('bale');
+    expect(parsed!.symbol).toBe('FLOKIUSDT');
+    expect(parsed!.side).toBe('LONG');
+    expect(parsed!.leverage).toBe(4);
+    expect(parsed!.entryRange).toEqual([0.00018, 0.00019]);
+    expect(parsed!.stopLoss).toBeCloseTo(0.000165, 8);
+    expect(parsed!.takeProfits).toEqual([0.00021, 0.00024]);
+  });
+
+  it('supports Bale Messenger package id and Bale Bot API (tapi.bale.ai)', async () => {
+    expect(BALE_PACKAGE_ID).toBe('ir.nasim');
+    expect(DEFAULT_ALLOWED_PACKAGES).toContain('ir.nasim');
+    const defaults = createDefaultSettings();
+    expect(defaults.bale).toEqual({ enabled: false, botToken: '', channelFilter: '', lastUpdateId: 0 });
+    expect(defaults.notificationListener.allowedPackages).toContain('ir.nasim');
+
+    const spy = vi.spyOn(httpMod, 'httpRequest').mockImplementation(async ({ url }) => {
+      if (url.includes('/getMe')) {
+        return { ok: true, status: 200, data: { ok: true, result: { username: 'fort_bale_bot' } } };
+      }
+      if (url.includes('/getUpdates')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            ok: true,
+            result: [
+              {
+                update_id: 41,
+                channel_post: {
+                  text: '#ETHUSDT LONG Entry: 3400 SL: 3300 TP1: 3550',
+                  date: 1700000000,
+                  chat: { id: 9988, title: 'كانال ويپ بله' },
+                },
+              },
+              {
+                update_id: 42,
+                channel_post: {
+                  text: 'BTCUSDT LONG Entry: 95000 SL: 94000 TP1: 97000',
+                  date: 1700000010,
+                  chat: { id: 7777, title: 'کانال دیگر' },
+                },
+              },
+            ],
+          },
+        };
+      }
+      return { ok: false, status: 404, data: {} };
+    });
+
+    const resolveSpy = vi.spyOn(httpMod, 'resolveEndpoint');
+    const testRes = await testBaleBot('bot123456:ABCDEF_ghij1234');
+    expect(testRes.ok).toBe(true);
+    expect(testRes.username).toBe('fort_bale_bot');
+    expect(resolveSpy).toHaveBeenCalledWith('https://tapi.bale.ai', '/proxy/bale', '/bot123456:ABCDEF_ghij1234/getMe');
+    expect(spy.mock.calls[0][0].url).toContain('/bot123456:ABCDEF_ghij1234/getMe');
+
+    const pollRes = await pollBaleUpdates({
+      botToken: '123456:ABCDEF_ghij1234',
+      offset: 0,
+      channelFilter: 'کانال ویپ',
+    });
+    const pollUrl = spy.mock.calls[1][0].url;
+    expect(pollUrl).toContain('/bot123456:ABCDEF_ghij1234/getUpdates');
+    expect(pollUrl).not.toContain('allowed_updates');
+    expect(resolveSpy.mock.calls[1][0]).toBe('https://tapi.bale.ai');
+    expect(pollRes.nextOffset).toBe(43);
+    expect(pollRes.messages).toHaveLength(1);
+    expect(pollRes.messages[0].chatTitle).toBe('كانال ويپ بله');
   });
 });
 

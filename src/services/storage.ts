@@ -16,9 +16,12 @@ const KEYS = {
   channels: 'fort_ai_channels_v1',
 };
 
-export const CURRENT_SETTINGS_VERSION = 2;
+export const CURRENT_SETTINGS_VERSION = 3;
+
+export const BALE_PACKAGE_ID = 'ir.nasim';
 
 export const DEFAULT_ALLOWED_PACKAGES = [
+  BALE_PACKAGE_ID, // بله (Bale Messenger)
   'org.telegram.messenger',
   'org.telegram.messenger.web',
   'org.thunderdog.challegram',
@@ -66,6 +69,12 @@ export function createDefaultSettings(): AppSettings {
       bybit: { apiKey: '', apiSecret: '', testnet: true },
     },
     telegram: {
+      enabled: false,
+      botToken: '',
+      channelFilter: '',
+      lastUpdateId: 0,
+    },
+    bale: {
       enabled: false,
       botToken: '',
       channelFilter: '',
@@ -131,6 +140,7 @@ export async function loadPersistedState(): Promise<{
           bybit: { ...defaults.credentials.bybit, ...(parsed.credentials?.bybit ?? {}) },
         },
         telegram: { ...defaults.telegram, ...(parsed.telegram ?? {}) },
+        bale: { ...defaults.bale, ...(parsed.bale ?? {}) },
         notificationListener: {
           ...defaults.notificationListener,
           ...(parsed.notificationListener ?? {}),
@@ -149,6 +159,16 @@ export async function loadPersistedState(): Promise<{
         settings.risk.paperOpenAllSignals = true;
         settings.risk.minSignalGrade = settings.risk.minSignalGrade ?? 'A';
         if (settings.risk.minRiskReward < 1.55) settings.risk.minRiskReward = 1.6;
+      }
+
+      // Migrate v2 installs so Bale Messenger (ir.nasim) is included automatically
+      if (prevVersion < 3) {
+        if (!settings.notificationListener.allowedPackages.includes(BALE_PACKAGE_ID)) {
+          settings.notificationListener.allowedPackages = [
+            BALE_PACKAGE_ID,
+            ...settings.notificationListener.allowedPackages,
+          ];
+        }
       }
     }
   } catch {

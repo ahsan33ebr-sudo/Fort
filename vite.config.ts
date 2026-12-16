@@ -69,6 +69,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/proxy\/telegram/, ''),
       },
+      '/proxy/bale': {
+        target: 'https://tapi.bale.ai',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/bale/, ''),
+      },
     },
   },
   preview: {

@@ -7,7 +7,9 @@ import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.json.JSONArray;
@@ -96,22 +98,66 @@ public class SignalNotificationListener extends NotificationListenerService {
 
         Notification notif = sbn.getNotification();
         if (notif == null || notif.extras == null) return;
+        // Skip grouped summary container to avoid parsing duplicated/merged messages across channels
+        if ((notif.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         Bundle extras = notif.extras;
 
-        String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
+        String title = firstNonEmpty(
+            charSeqToString(extras.getCharSequence("android.conversationTitle")),
+            charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE_BIG)),
+            charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE))
+        );
         String bigText = charSeqToString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
         String shortText = charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT));
         String subText = charSeqToString(extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
-        String body = !bigText.isEmpty() ? bigText : shortText;
 
+        // Bale, Telegram, and WhatsApp often emit MessagingStyle notifications whose full text lives in EXTRA_MESSAGES
+        String messagingText = "";
+        try {
+            NotificationCompat.MessagingStyle msgStyle =
+                NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif);
+            if (msgStyle != null) {
+                CharSequence convTitle = msgStyle.getConversationTitle();
+                if (title.isEmpty() && convTitle != null) {
+                    title = convTitle.toString().trim();
+                }
+                List<NotificationCompat.MessagingStyle.Message> msgs = msgStyle.getMessages();
+                if (msgs != null && !msgs.isEmpty()) {
+                    NotificationCompat.MessagingStyle.Message last = msgs.get(msgs.size() - 1);
+                    if (last != null && last.getText() != null) {
+                        messagingText = last.getText().toString().trim();
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Guard against OEM/custom parcelables in notification bundles
+        }
+
+        // InboxStyle fallback (e.g. stacked lines inside a single channel notification)
+        String linesText = "";
+        CharSequence[] textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (textLines != null && textLines.length > 0 && bigText.isEmpty() && messagingText.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (CharSequence line : textLines) {
+                String s = charSeqToString(line);
+                if (!s.isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(s);
+                }
+            }
+            linesText = sb.toString();
+        }
+
+        String body = longestNonEmpty(messagingText, bigText, shortText, linesText);
         if (body.length() < 6) return;
 
         Set<String> keywords = prefs.getStringSet(KEY_KEYWORDS, null);
         if (keywords != null && !keywords.isEmpty()) {
-            String combinedLower = (title + " " + subText + " " + body).toLowerCase(Locale.ROOT);
+            String combinedNorm = normalizeForMatch(title + " " + subText + " " + body);
             boolean matched = false;
             for (String kw : keywords) {
-                if (kw != null && !kw.trim().isEmpty() && combinedLower.contains(kw.trim().toLowerCase(Locale.ROOT))) {
+                String kwNorm = normalizeForMatch(kw);
+                if (!kwNorm.isEmpty() && combinedNorm.contains(kwNorm)) {
                     matched = true;
                     break;
                 }
@@ -140,5 +186,30 @@ public class SignalNotificationListener extends NotificationListenerService {
 
     private static String charSeqToString(@Nullable CharSequence cs) {
         return cs == null ? "" : cs.toString().trim();
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isEmpty()) return v;
+        }
+        return "";
+    }
+
+    private static String longestNonEmpty(String... values) {
+        String best = "";
+        for (String v : values) {
+            if (v != null && v.length() > best.length()) best = v;
+        }
+        return best;
+    }
+
+    private static String normalizeForMatch(@Nullable String input) {
+        if (input == null) return "";
+        return input
+            .replace('\u064a', '\u06cc') // Arabic yeh -> Persian yeh
+            .replace('\u0643', '\u06a9') // Arabic kaf -> Persian kaf
+            .replace('\u200c', ' ')      // ZWNJ -> space
+            .trim()
+            .toLowerCase(Locale.ROOT);
     }
 }

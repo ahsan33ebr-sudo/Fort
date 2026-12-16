@@ -1,6 +1,6 @@
 {
   "name": "fort-ai-crypto",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Fort AI — Self-learning multi-factor crypto signal & auto-trading Android app (Toobit, Binance, Bybit, Telegram & Android Notification Listener)",

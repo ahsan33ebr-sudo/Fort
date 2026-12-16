@@ -623,7 +623,7 @@ export function SettingsTab({
       </section>
 
       <div className="pb-2 text-center text-[10px] text-slate-500">
-        Fort AI v1.1.0 · موتور تحلیل ۱۲ فکتوره · همه داده‌ها و کلیدهای API فقط به صورت محلی روی گوشی شما ذخیره می‌شوند.
+        Fort AI v1.2.0 · موتور تحلیل ۱۲ فکتوره · همه داده‌ها و کلیدهای API فقط به صورت محلی روی گوشی شما ذخیره می‌شوند.
       </div>
     </div>
   );
