@@ -1,0 +1,42 @@
+name: Build Android APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      # SDK از قبل روی رترهای GitHub نصب است؛ فقط پلتفرم/ابزار مطمئن را تضمین می‌کنیم
+      - name: Ensure Android SDK components
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+          sdkmanager --list_installed | grep -E "platforms;android-35|build-tools;35" || true
+      - run: npm ci || npm install
+      - run: npm run build
+      - run: npx cap add android || true
+      - run: npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shiafigaran-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      # انتشار APK روی شاخه apk تا از مسیر گیت قابل دریافت باشد
+      - name: Publish APK to apk branch
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Shiafigaran-debug.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B apk HEAD
+          git add Shiafigaran-debug.apk
+          git commit -m "APK دیباگ از commit ${GITHUB_SHA}"
+          git push --force origin apk

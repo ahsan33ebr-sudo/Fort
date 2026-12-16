@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#1b1030">
+  <meta name="description" content="شیاف‌گیران خانه — بازی سه‌بعدی چندنفره با شیاف، گوز و قدرت‌های ویژه">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>شیاف‌گیران خانه</title>
+</head>
+<body>
+<div id="app">
+
+  <!-- ═══════════ صفحه عنوان ═══════════ -->
+  <section id="screen-title" class="screen">
+    <div class="bg-blobs"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="pill-deco d1">💊</i><i class="pill-deco d2">💨</i><i class="pill-deco d3">💊</i></div>
+    <div class="title-card">
+      <div class="logo-pill">💊</div>
+      <h1>شیاف‌گیران خانه</h1>
+      <p class="tagline">در خانه پر از آدم‌های «هایی» بگرد، شیاف جمع کن، به کون بقیه بزن و با گوزت فرار کن!</p>
+      <div class="menu-btns">
+        <button id="btn-solo" class="btn primary big">🎮 بازی تک‌نفره (آفلاین)</button>
+        <button id="btn-online" class="btn big">🌐 بازی آنلاین (با دوستان)</button>
+        <button id="btn-help" class="btn ghost big">📖 راهنمای بازی</button>
+      </div>
+      <div class="foot-note">سه کاراکتر • قدرت‌های ویژه • حالت اول‌شخص و سوم‌شخص</div>
+    </div>
+  </section>
+
+  <!-- ═══════════ لابی ═══════════ -->
+  <section id="screen-lobby" class="screen hidden">
+    <div class="lobby-wrap">
+      <header class="lobby-head">
+        <button id="btn-back-title" class="btn ghost small">▶ بازگشت</button>
+        <h2>🏠 لابی بازی</h2>
+        <div class="mode-chip" id="mode-chip">تک‌نفره</div>
+      </header>
+
+      <div class="lobby-grid">
+        <div class="lobby-col">
+          <label class="field-label">اسم تو در بازی</label>
+          <input id="inp-name" class="field" maxlength="14" placeholder="مثلاً شیاف‌گیر حرفه‌ای" autocomplete="off">
+
+          <label class="field-label">کاراکترت رو انتخاب کن</label>
+          <div class="char-cards" id="char-cards"></div>
+
+          <label class="field-label">تنظیمات</label>
+          <div class="opt-row">
+            <label class="chk"><input type="checkbox" id="chk-sound" checked><span>🔊 صدا</span></label>
+            <label class="chk"><input type="checkbox" id="chk-fp"><span>👁 شروع با دوربین اول‌شخص</span></label>
+          </div>
+          <div class="opt-row">
+            <span class="lbl">حساسیت نگاه:</span>
+            <input type="range" id="rng-sens" min="30" max="200" value="100" class="range">
+          </div>
+        </div>
+
+        <div class="lobby-col">
+          <!-- آفلاین -->
+          <div id="panel-solo">
+            <label class="field-label">حالت بازی</label>
+            <div class="seg" id="seg-diff">
+              <button data-diff="easy" class="seg-btn">😊 آروم</button>
+              <button data-diff="normal" class="seg-btn active">😎 معمولی</button>
+              <button data-diff="hard" class="seg-btn">🤪 دیوانه</button>
+            </div>
+            <div class="info-box">
+              <b>ربات‌ها</b>
+              <div class="opt-row">
+                <span class="lbl">تعداد حریفان ربات:</span>
+                <div class="seg tight" id="seg-bots">
+                  <button data-bots="1" class="seg-btn">۱</button>
+                  <button data-bots="2" class="seg-btn">۲</button>
+                  <button data-bots="3" class="seg-btn active">۳</button>
+                  <button data-bots="5" class="seg-btn">۵</button>
+                </div>
+              </div>
+            </div>
+            <button id="btn-start-solo" class="btn primary big full">🚀 شروع بازی</button>
+          </div>
+
+          <!-- آنلاین -->
+          <div id="panel-online" class="hidden">
+            <div class="seg" id="seg-onmode">
+              <button data-on="host" class="seg-btn active">🏠 ساخت اتاق</button>
+              <button data-on="join" class="seg-btn">🤝 پیوستن با کد</button>
+            </div>
+
+            <label class="field-label">آدرس سرور بازی</label>
+            <input id="inp-server" class="field" placeholder="ws://192.168.1.10:8787" autocomplete="off" spellcheck="false">
+
+            <div id="box-host" class="info-box">
+              <p class="hint">اتاق می‌سازی و کد ۶ حرفی رو به دوستات میدی. اولین نفری که وارد شد، میزبان بازی است.</p>
+              <button id="btn-host" class="btn primary big full">🔑 ساخت اتاق</button>
+            </div>
+
+            <div id="box-join" class="info-box hidden">
+              <label class="field-label">کد اتاق</label>
+              <input id="inp-code" class="field code" maxlength="6" placeholder="ABC123" autocomplete="off" spellcheck="false">
+              <button id="btn-join" class="btn primary big full">🚪 ورود به اتاق</button>
+            </div>
+
+            <div id="box-room" class="info-box hidden">
+              <div class="room-code-line">کد اتاق: <b id="room-code">------</b>
+                <button id="btn-copy-code" class="btn tiny">📋 کپی</button>
+              </div>
+              <div class="field-label">بازیکنان:</div>
+              <ul id="player-list" class="player-list"></ul>
+              <div class="chat-line">
+                <input id="inp-chat" class="field" maxlength="80" placeholder="پیام بده…" autocomplete="off">
+                <button id="btn-chat" class="btn small">➤</button>
+              </div>
+              <div id="chat-log" class="chat-log"></div>
+              <button id="btn-add-bot" class="btn small full">🤖 افزودن ربات (میزبان)</button>
+              <button id="btn-start-online" class="btn primary big full hidden">🚀 شروع بازی</button>
+              <p id="wait-note" class="hint">منتظر میزبان…</p>
+            </div>
+
+            <div id="net-status" class="net-status"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ بازی ═══════════ -->
+  <section id="screen-game" class="screen hidden">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- HUD -->
+    <div id="hud" class="hud">
+      <div class="hud-top-right">
+        <div class="hud-pill timer-pill"><span id="hud-timer">۲:۰۰</span></div>
+        <div class="hud-pill room-pill hidden" id="hud-room">اتاق <b id="hud-room-code"></b></div>
+        <div class="hud-pill score-pill">💊 <b id="hud-score">۰</b><small id="hud-lead"></small></div>
+      </div>
+      <div class="hud-top-left">
+        <div class="hp-bar"><i id="hud-hp" style="width:100%"></i><span id="hud-hp-num">۱۰۰</span></div>
+        <div class="hud-chips">
+          <span class="chip" id="hud-charges" title="شیاف همراهت">💊 ×۰</span>
+          <span class="chip" id="hud-fart" title="شارژ گوز">💨 ×۰</span>
+          <span class="chip power-chip" id="hud-power">⚡ <i id="hud-power-cd"></i></span>
+        </div>
+      </div>
+      <div id="scoreboard" class="scoreboard hidden"></div>
+      <div id="crosshair" class="crosshair hidden"><i></i></div>
+      <div id="hitmarker" class="hitmarker">✕</div>
+      <div id="toast" class="toast"></div>
+      <div id="countdown" class="countdown hidden"></div>
+      <div id="float-layer" class="float-layer"></div>
+      <button id="btn-pause" class="btn tiny pause-btn">⏸</button>
+      <div id="hint-bar" class="hint-bar">WASD حرکت • F ضربه • E خوردن • G گوز • Q قدرت • C دوربین • Space پرش</div>
+    </div>
+
+    <!-- کنترل‌های لمسی -->
+    <div id="touch-ui" class="touch-ui hidden">
+      <div id="joystick" class="joystick"><i id="joystick-knob"></i></div>
+      <div id="look-zone" class="look-zone"></div>
+      <div class="touch-actions">
+        <button class="tbtn tbtn-hit" id="tb-hit">👊<small>ضربه</small></button>
+        <button class="tbtn" id="tb-eat">🍽<small>خوردن</small></button>
+        <button class="tbtn" id="tb-fart">💨<small>گوز</small></button>
+        <button class="tbtn tbtn-power" id="tb-power">⚡<small>قدرت</small></button>
+        <button class="tbtn tbtn-cam" id="tb-cam">📷<small>دوربین</small></button>
+        <button class="tbtn tbtn-jump" id="tb-jump">⬆<small>پرش</small></button>
+      </div>
+    </div>
+
+    <!-- پاز -->
+    <div id="pause-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <h2>⏸ بازی متوقف شد</h2>
+        <button id="btn-resume" class="btn primary big full">▶ ادامه</button>
+        <button id="btn-sound-toggle" class="btn big full">🔊 صدا: روشن</button>
+        <button id="btn-quit" class="btn danger big full">🏠 خروج به لابی</button>
+        <p class="hint" id="pause-hint"></p>
+      </div>
+    </div>
+
+    <!-- پایان بازی -->
+    <div id="end-overlay" class="overlay hidden">
+      <div class="overlay-card wide">
+        <div id="end-trophy">🏆</div>
+        <h2 id="end-title">پایان بازی!</h2>
+        <div id="end-sub" class="end-sub"></div>
+        <div id="end-table" class="end-table"></div>
+        <div class="row">
+          <button id="btn-rematch" class="btn primary big">🔁 بازی دوباره</button>
+          <button id="btn-to-lobby" class="btn big">🏠 لابی</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ راهنما ═══════════ -->
+  <div id="help-modal" class="overlay hidden">
+    <div class="overlay-card wide">
+      <h2>📖 راهنمای شیاف‌گیران خانه</h2>
+      <div class="help-grid">
+        <div><b>💊 شیاف</b>تو خانه شیاف پیدا کن (درخشان و چرخان). هر شیاف = یک ضربه یا یک وعده غذا!</div>
+        <div><b>👊 ضربه به کون</b>با شیاف همراه، جلوی حریف بایست و ضربه بزن. بیشترین ضربه تا آخر بازی = برنده!</div>
+        <div><b>🍽 خوردن شیاف</b>شیاف بخور تا گازت پر شود. هر خوردن = یک وعده گوز!</div>
+        <div><b>💨 گوز و فرار</b>گوز بگیر و ۴ ثانیه سریع تر بدو — بهترین راه فرار یا تعقیب!</div>
+        <div><b>⚡ قدرت کاراکتر</b>هر کاراکتر قدرت ویژه خودش را دارد (شتاب، سپر، جذب). دکمه Q یا ⚡.</div>
+        <div><b>🛡 آیتم‌های زمینی</b>⚡ شارژ، 🛡 سپر و 🧲 آهنربا را هم بردار تا برتری پیدا کنی.</div>
+        <div><b>❤️ جان</b>ضربه می‌خوری جانت کم می‌شود؛ صفر شوی دوباره از نو شروع می‌شوی.</div>
+        <div><b>📷 دوربین</b>با C یا دکمه دوربین بین اول‌شخص و سوم‌شخص جابه‌جا شو.</div>
+      </div>
+      <div class="help-keys">
+        <b>کیبورد:</b> WASD حرکت • ماوس نگاه • Space پرش • F ضربه • E خوردن • G گوز • Q قدرت • C دوربین • Tab امتیازات • Esc پاز
+      </div>
+      <button id="btn-close-help" class="btn primary big">متوجه شدم!</button>
+    </div>
+  </div>
+
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
