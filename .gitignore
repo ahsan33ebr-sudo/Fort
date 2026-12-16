@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+coverage/
+.DS_Store
+*.log
+*.tsbuildinfo
+
+# Android build artifacts (keep android/ project & gradle wrapper intact)
+android/.gradle/
+android/.idea/
+android/local.properties
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/app/src/main/res/xml/config.xml
+android/capacitor-cordova-android-plugins/
+android/*.iml
+android/app/*.iml
+*.keystore
+*.jks
+*.apk
+*.aab

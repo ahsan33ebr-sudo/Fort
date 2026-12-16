@@ -1,0 +1,20 @@
+{
+  "name": "Fort AI — هوش مصنوعی تحلیل کریپتو",
+  "short_name": "Fort AI",
+  "description": "اپلیکیشن هوشمند خودآموز تحلیل بازار ارز دیجیتال، سیگنال‌دهی و مدیریت خودکار SL/TP",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070B12",
+  "theme_color": "#070B12",
+  "dir": "rtl",
+  "lang": "fa",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
