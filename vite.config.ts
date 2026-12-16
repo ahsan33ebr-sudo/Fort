@@ -49,6 +49,21 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/proxy\/bybit-testnet/, ''),
       },
+      '/proxy/okx': {
+        target: 'https://www.okx.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/okx/, ''),
+      },
+      '/proxy/kucoin': {
+        target: 'https://api.kucoin.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/kucoin/, ''),
+      },
+      '/proxy/mexc': {
+        target: 'https://api.mexc.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/mexc/, ''),
+      },
       '/proxy/telegram': {
         target: 'https://api.telegram.org',
         changeOrigin: true,

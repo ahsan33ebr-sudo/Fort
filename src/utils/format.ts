@@ -3,10 +3,14 @@ export function priceDecimals(price: number): number {
   if (abs === 0) return 2;
   if (abs >= 1000) return 2;
   if (abs >= 100) return 2;
-  if (abs >= 1) return 3;
+  if (abs >= 10) return 3;
+  if (abs >= 1) return 4;
   if (abs >= 0.1) return 4;
   if (abs >= 0.01) return 5;
-  return 6;
+  if (abs >= 0.001) return 6;
+  if (abs >= 0.0001) return 7;
+  if (abs >= 0.00001) return 8;
+  return 9;
 }
 
 export function formatPrice(price: number | null | undefined): string {

@@ -65,13 +65,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0-beta"
+          TAG="v1.1.0-beta"
+          cat <<'EOF' > release-notes.md
+          نسخه **v1.1.0-beta** اپلیکیشن اندروید **Fort AI**:
+          - **باز کردن خودکار همه سیگنال‌ها در حالت دمو** (بدون سقف تعداد معامله و بدون کلیک دستی) برای پایش واقعی سود/ضرر و یادگیری مداوم AI
+          - **اصلاح دقیق قیمت ارزها**: اولویت صرافی انتخابی شما + ۶ صرافی واقعی (Toobit, Bybit, Binance, OKX, KuCoin, MEXC)، پشتیبانی از میم‌کوین‌های `1000x`، حذف جایگزینی مخفیانه با قیمت ساختگی و تأیید قیمت زنده هنگام افزودن ارز جدید
+          - **موتور تحلیل پیشرفته‌تر ۱۲ فکتوره و ۳ تایم‌فریمی**: ایچیموکو، شکار نقدینگی (Liquidity Sweep)، فیبوناچی گلدن پاکت، TTM Squeeze، CVD + POC حجم، Funding Rate، درجه‌بندی کیفیت `A+`/`A`/`B` و فیلتر سخت‌گیرانه ضدورود روی کندل اشباع و دیوار حمایت/مقاومت.
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FortAI-debug.apk --clobber
           else
             gh release create "$TAG" FortAI-debug.apk \
               --target "$GITHUB_SHA" \
-              --title "Fort AI v1.0.0-beta (Android APK)" \
-              --notes "نسخه آماده نصب اندروید اپلیکیشن **Fort AI** (هوش مصنوعی خودآموز تحلیل و ترید کریپتو). فایل \`FortAI-debug.apk\` را مستقیم دانلود و روی گوشی اندروید نصب کنید." \
+              --title "Fort AI v1.1.0-beta (Android APK)" \
+              --notes-file release-notes.md \
               --prerelease
           fi

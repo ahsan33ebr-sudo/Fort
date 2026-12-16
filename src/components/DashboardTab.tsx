@@ -1,11 +1,15 @@
+import { useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
   Brain,
   ChevronLeft,
+  Loader2,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   ShieldAlert,
   Sparkles,
@@ -13,10 +17,12 @@ import {
 } from 'lucide-react';
 import {
   COIN_NAME_FA,
+  PROVIDER_LABEL,
   type AIBrainState,
   type ActivityLog,
   type AnalysisResult,
   type AppSettings,
+  type SignalGrade,
   type TickerInfo,
   type TrackedSignal,
 } from '../types/trading';
@@ -30,6 +36,7 @@ import {
   formatUsdt,
   shortSymbol,
 } from '../utils/format';
+import type { AddCoinOutcome } from '../App';
 
 interface DashboardTabProps {
   settings: AppSettings;
@@ -39,6 +46,7 @@ interface DashboardTabProps {
   unrealizedPnlUsdt: number;
   tickers: Record<string, TickerInfo>;
   analyses: Record<string, AnalysisResult>;
+  fetchErrors: Record<string, string>;
   signals: TrackedSignal[];
   logs: ActivityLog[];
   isScanning: boolean;
@@ -48,8 +56,16 @@ interface DashboardTabProps {
   onToggleAutoScan: () => void;
   onSelectSymbol: (symbol: string) => void;
   onOpenSignal: (analysis: AnalysisResult) => void;
+  onAddCoinVerified: (rawInput: string) => Promise<AddCoinOutcome>;
   onNavigate: (tab: 'dashboard' | 'analyzer' | 'signals' | 'channels' | 'brain' | 'settings') => void;
 }
+
+const GRADE_STYLE: Record<SignalGrade, string> = {
+  'A+': 'bg-teal-400/20 text-teal-200 ring-1 ring-teal-400/40',
+  A: 'bg-emerald-500/20 text-emerald-300',
+  B: 'bg-sky-500/20 text-sky-300',
+  C: 'bg-slate-800 text-slate-400',
+};
 
 export function DashboardTab({
   settings,
@@ -59,6 +75,7 @@ export function DashboardTab({
   unrealizedPnlUsdt,
   tickers,
   analyses,
+  fetchErrors,
   signals,
   logs,
   isScanning,
@@ -68,13 +85,24 @@ export function DashboardTab({
   onToggleAutoScan,
   onSelectSymbol,
   onOpenSignal,
+  onAddCoinVerified,
   onNavigate,
 }: DashboardTabProps) {
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [coinInput, setCoinInput] = useState('');
+  const [addingCoin, setAddingCoin] = useState(false);
+  const [addFeedback, setAddFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const summary = getBrainSummary(brain);
   const openSignals = signals.filter(isSignalOpen);
   const totalPnl = realizedPnlUsdt + unrealizedPnlUsdt;
   const totalPnlPct =
     settings.paperInitialBalance > 0 ? (totalPnl / settings.paperInitialBalance) * 100 : 0;
+
+  const isDemoAutoAll =
+    settings.executionMode === 'paper' &&
+    settings.risk.autoExecuteAiSignals &&
+    settings.risk.paperOpenAllSignals;
 
   const rankedAnalyses = Object.values(analyses).sort((a, b) => {
     const aActive = a.side !== 'NEUTRAL' ? 1 : 0;
@@ -85,6 +113,19 @@ export function DashboardTab({
 
   const activeSetups = rankedAnalyses.filter((a) => a.side !== 'NEUTRAL');
 
+  const handleQuickAdd = async () => {
+    if (!coinInput.trim() || addingCoin) return;
+    setAddingCoin(true);
+    setAddFeedback(null);
+    try {
+      const res = await onAddCoinVerified(coinInput);
+      setAddFeedback({ ok: res.ok, msg: res.messageFa });
+      if (res.ok) setCoinInput('');
+    } finally {
+      setAddingCoin(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Portfolio & AI Status Hero Card */}
@@ -94,7 +135,7 @@ export function DashboardTab({
 
         <div className="relative flex items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
               <span>
                 {settings.executionMode === 'paper'
                   ? 'موجودی حساب دمو (Paper)'
@@ -102,6 +143,9 @@ export function DashboardTab({
               </span>
               <span className="rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] text-teal-300">
                 تایم {settings.timeframe}
+              </span>
+              <span className="rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] text-sky-300">
+                حداقل گرید {settings.risk.minSignalGrade}
               </span>
             </div>
             <div className="ltr-num mt-1.5 text-3xl font-extrabold tracking-tight text-white">
@@ -187,14 +231,20 @@ export function DashboardTab({
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-slate-100">
               {isScanning
-                ? `در حال تحلیل ${settings.watchlist.length} ارز...`
+                ? `در حال تحلیل ۱۲ فکتوره ${settings.watchlist.length} ارز...`
                 : settings.autoScanEnabled
                   ? `اسکن خودکار فعال · بعدی تا ${countdownSec} ثانیه`
                   : 'اسکن خودکار متوقف است'}
             </div>
-            <div className="text-[10px] text-slate-400">
-              {lastScanAt ? `آخرین بررسی: ${formatClock(lastScanAt)}` : 'آماده اسکن بازار'} ·{' '}
-              {settings.risk.autoExecuteAiSignals ? 'ترید خودکار روشن' : 'تأیید دستی ترید'}
+            <div className="truncate text-[10px] text-slate-400">
+              {lastScanAt ? `آخرین: ${formatClock(lastScanAt)}` : 'آماده اسکن'} ·{' '}
+              {isDemoAutoAll ? (
+                <span className="font-semibold text-emerald-300">همه سیگنال‌ها خودکار در دمو باز می‌شوند ✓</span>
+              ) : settings.risk.autoExecuteAiSignals ? (
+                <span className="text-emerald-300">ترید خودکار روشن</span>
+              ) : (
+                'تأیید دستی ترید'
+              )}
             </div>
           </div>
         </div>
@@ -217,34 +267,86 @@ export function DashboardTab({
         </div>
       </section>
 
-      {/* Horizontal Watchlist Strip */}
+      {/* Horizontal Watchlist Strip + Quick Verified Coin Adder */}
       <section>
         <div className="mb-2 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
             <TrendingUp className="h-4 w-4 text-teal-400" />
             ارزهای تحت نظر ({settings.watchlist.length})
           </h2>
-          <button
-            onClick={() => onNavigate('settings')}
-            className="text-[11px] font-medium text-teal-300 hover:underline"
-          >
-            مدیریت لیست
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                setShowQuickAdd((v) => !v);
+                setAddFeedback(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-teal-500/15 px-2 py-1 text-[10px] font-bold text-teal-300 ring-1 ring-teal-500/30"
+            >
+              <Plus className="h-3 w-3" />
+              افزودن ارز
+            </button>
+            <button
+              onClick={() => onNavigate('settings')}
+              className="text-[10px] text-slate-400 hover:text-slate-200"
+            >
+              مدیریت
+            </button>
+          </div>
         </div>
+
+        {showQuickAdd && (
+          <div className="glass-elevated mb-2.5 rounded-2xl p-3">
+            <div className="text-[10px] text-slate-300">
+              نام ارز را وارد کنید تا قیمت دقیق و زنده آن مستقیم از صرافی ({settings.exchange.toUpperCase()} و صرافی‌های کمکی) بررسی و اضافه شود:
+            </div>
+            <div className="mt-2 flex gap-1.5">
+              <input
+                type="text"
+                dir="ltr"
+                value={coinInput}
+                onChange={(e) => setCoinInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleQuickAdd()}
+                placeholder="PEPE, AVAX, SUI, 1000SHIB..."
+                className="flex-1 rounded-xl border border-slate-700 bg-slate-950/90 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
+              />
+              <button
+                onClick={handleQuickAdd}
+                disabled={addingCoin}
+                className="inline-flex items-center gap-1 rounded-xl bg-teal-400 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-60"
+              >
+                {addingCoin ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                تأیید
+              </button>
+            </div>
+            {addFeedback && (
+              <div
+                className={`mt-2 rounded-lg px-2.5 py-1.5 text-[10px] font-medium ${
+                  addFeedback.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200'
+                }`}
+              >
+                {addFeedback.msg}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1">
           {settings.watchlist.map((sym) => {
             const t = tickers[sym];
             const a = analyses[sym];
+            const err = fetchErrors[sym];
             const up = (t?.change24hPct ?? 0) >= 0;
             return (
               <button
                 key={sym}
                 onClick={() => onSelectSymbol(sym)}
-                className="glass-card w-32 shrink-0 rounded-xl p-2.5 text-right transition hover:border-teal-400/40 active:scale-[0.98]"
+                className={`glass-card w-36 shrink-0 rounded-xl p-2.5 text-right transition active:scale-[0.98] ${
+                  err ? 'border-rose-500/35' : 'hover:border-teal-400/40'
+                }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="ltr-num text-xs font-extrabold text-white">{shortSymbol(sym)}</span>
-                  {a && (
+                <div className="flex items-center justify-between gap-1">
+                  <span className="ltr-num truncate text-xs font-extrabold text-white">{shortSymbol(sym)}</span>
+                  {a ? (
                     <span
                       className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
                         a.side === 'LONG'
@@ -254,16 +356,21 @@ export function DashboardTab({
                             : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      {a.side === 'NEUTRAL' ? `${a.confidence}%` : a.side}
+                      {a.side === 'NEUTRAL' ? `${a.grade} · ${a.confidence}%` : `${a.grade} ${a.side}`}
                     </span>
-                  )}
+                  ) : err ? (
+                    <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                  ) : null}
                 </div>
-                <div className="truncate text-[10px] text-slate-400">{COIN_NAME_FA[sym] ?? sym}</div>
+                <div className="flex items-center justify-between text-[9px] text-slate-400">
+                  <span className="truncate">{COIN_NAME_FA[sym] ?? sym}</span>
+                  {t && <span className="ltr-num shrink-0 text-slate-500">{PROVIDER_LABEL[t.source]}</span>}
+                </div>
                 <div className="ltr-num mt-1.5 text-xs font-bold text-slate-100">
-                  {t ? `$${formatPrice(t.price)}` : '—'}
+                  {t ? `$${formatPrice(t.price)}` : err ? 'خطای قیمت' : '—'}
                 </div>
                 <div className={`ltr-num text-[10px] font-semibold ${up ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {t ? formatPct(t.change24hPct) : '—'}
+                  {t ? formatPct(t.change24hPct) : err ? 'دریافت نشد' : '—'}
                 </div>
               </button>
             );
@@ -276,7 +383,7 @@ export function DashboardTab({
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
             <Sparkles className="h-4 w-4 text-teal-400" />
-            سیگنال‌های پیشنهادی هوش مصنوعی ({activeSetups.length})
+            سیگنال‌های تأییدشده ۱۲ فکتوره ({activeSetups.length})
           </h2>
           <button
             onClick={() => onNavigate('analyzer')}
@@ -289,15 +396,17 @@ export function DashboardTab({
 
         {rankedAnalyses.length === 0 ? (
           <div className="glass-card rounded-2xl p-6 text-center text-xs text-slate-400">
-            هنوز تحلیلی آماده نشده؛ روی دکمه «اسکن» بزنید.
+            {isScanning
+              ? 'در حال دریافت قیمت زنده و تحلیل ارزها...'
+              : 'هنوز تحلیلی آماده نشده؛ روی دکمه «اسکن» بزنید.'}
           </div>
         ) : activeSetups.length === 0 ? (
           <div className="glass-card rounded-2xl p-4">
             <div className="text-xs font-semibold text-amber-300">
-              در حال حاضر سیگنال باکیفیت بالای {settings.risk.minConfidence + brain.adaptiveConfidenceBoost}% پیدا نشد.
+              در این لحظه سیگنال باکیفیت گرید {settings.risk.minSignalGrade} به بالا (اطمینان ≥ {settings.risk.minConfidence + brain.adaptiveConfidenceBoost}%) شکل نگرفته است.
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              Fort AI از صدور سیگنال‌های ضعیف یا متضاد جلوگیری می‌کند. نزدیک‌ترین کاندیدها را می‌توانید در پایین ببینید و روی هر ارز برای بررسی کامل کلیک کنید:
+              فیلتر سخت‌گیرانه ۱۲ فکتوره (۳ تایم‌فریم + ایچیموکو + شکار نقدینگی + فیبوناچی) از ورودهای کم‌احتمال جلوگیری می‌کند. به محض شکل‌گیری سیگنال قوی، در حالت دمو به‌طور خودکار باز می‌شود. نزدیک‌ترین کاندیدها:
             </p>
             <div className="mt-3 space-y-2">
               {rankedAnalyses.slice(0, 3).map((a) => (
@@ -307,12 +416,15 @@ export function DashboardTab({
                   className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-right transition hover:border-slate-700"
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <span className="ltr-num text-xs font-bold text-white">{a.symbol}</span>
+                      <span className={`ltr-num rounded px-1.5 py-0.5 text-[9px] font-extrabold ${GRADE_STYLE[a.grade]}`}>
+                        {a.grade}
+                      </span>
                       <span className="text-[10px] text-slate-400">{a.regimeLabelFa}</span>
                     </div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      تمایل: {a.rawScore >= 0 ? 'صعودی خفیف' : 'نزولی خفیف'} · اجماع {a.consensusPct}%
+                      {a.candidateSide === 'LONG' ? 'تمایل صعودی' : 'تمایل نزولی'} · اجماع {a.consensusPct}% · {a.familiesAgreed}/4 خانواده
                     </div>
                   </div>
                   <div className="ltr-num text-xs font-bold text-slate-200">{a.confidence}%</div>
@@ -321,7 +433,7 @@ export function DashboardTab({
             </div>
           </div>
         ) : (
-          activeSetups.slice(0, 5).map((a) => {
+          activeSetups.slice(0, 6).map((a) => {
             const isLong = a.side === 'LONG';
             const alreadyOpen = openSignals.some((s) => s.symbol === a.symbol);
             return (
@@ -333,8 +445,11 @@ export function DashboardTab({
               >
                 <div className="flex items-start justify-between gap-2">
                   <button onClick={() => onSelectSymbol(a.symbol)} className="text-right">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="ltr-num text-sm font-extrabold text-white">{a.symbol}</span>
+                      <span className={`ltr-num rounded-md px-1.5 py-0.5 text-[10px] font-black ${GRADE_STYLE[a.grade]}`}>
+                        {a.grade}
+                      </span>
                       <span
                         className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
                           isLong ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
@@ -346,12 +461,12 @@ export function DashboardTab({
                         {a.regimeLabelFa}
                       </span>
                     </div>
-                    <div className="mt-1 text-[11px] text-slate-400">
-                      {COIN_NAME_FA[a.symbol] ?? ''} · تایم {a.timeframe} · اجماع {a.consensusPct}% · R:R{' '}
+                    <div className="mt-1 text-[10px] text-slate-400">
+                      {PROVIDER_LABEL[a.source]} · تایم {a.timeframe}/{a.higherTimeframe}/{a.macroTimeframe} · اجماع {a.consensusPct}% · R:R{' '}
                       <span className="ltr-num text-teal-300">1:{a.riskRewardTP2}</span>
                     </div>
                   </button>
-                  <div className="text-left">
+                  <div className="shrink-0 text-left">
                     <div className="text-[10px] text-slate-400">اطمینان AI</div>
                     <div className={`ltr-num text-base font-extrabold ${isLong ? 'text-emerald-300' : 'text-rose-300'}`}>
                       {a.confidence}%
@@ -384,16 +499,17 @@ export function DashboardTab({
 
                 <div className="mt-3 flex items-center gap-2">
                   <button
-                    onClick={() => onOpenSignal(a)}
-                    disabled={alreadyOpen}
-                    className={`flex-1 rounded-xl py-2 text-xs font-bold transition active:scale-[0.99] disabled:opacity-50 ${
-                      isLong
-                        ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                        : 'bg-rose-500 text-white hover:bg-rose-400'
+                    onClick={() => (alreadyOpen ? onNavigate('signals') : onOpenSignal(a))}
+                    className={`flex-1 rounded-xl py-2 text-xs font-bold transition active:scale-[0.99] ${
+                      alreadyOpen
+                        ? 'border border-teal-500/35 bg-teal-500/10 text-teal-200'
+                        : isLong
+                          ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                          : 'bg-rose-500 text-white hover:bg-rose-400'
                     }`}
                   >
                     {alreadyOpen
-                      ? 'پوزیشن فعال روی این ارز وجود دارد'
+                      ? 'باز شده و در حال پایش SL/TP ✓ (مشاهده)'
                       : settings.executionMode === 'paper'
                         ? 'باز کردن در دمو + پایش SL/TP'
                         : `ارسال سفارش به ${settings.exchange.toUpperCase()}`}
@@ -417,14 +533,14 @@ export function DashboardTab({
           <div className="mb-2 flex items-center justify-between">
             <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
               <Activity className="h-4 w-4 text-amber-400" />
-              پایش لحظه‌ای سیگنال‌های باز
+              پایش لحظه‌ای سیگنال‌های باز ({openSignals.length})
             </h2>
             <button onClick={() => onNavigate('signals')} className="text-[11px] text-teal-300">
               مشاهده همه
             </button>
           </div>
           <div className="space-y-2">
-            {openSignals.slice(0, 3).map((s) => (
+            {openSignals.slice(0, 4).map((s) => (
               <div
                 key={s.id}
                 onClick={() => onNavigate('signals')}
@@ -437,6 +553,11 @@ export function DashboardTab({
                     }`}
                   />
                   <span className="ltr-num text-xs font-bold text-white">{s.symbol}</span>
+                  {s.grade && (
+                    <span className={`ltr-num rounded px-1 py-0.5 text-[9px] font-bold ${GRADE_STYLE[s.grade]}`}>
+                      {s.grade}
+                    </span>
+                  )}
                   <span className="text-[10px] text-slate-400">
                     {s.side} · {s.leverage}x
                   </span>
@@ -464,7 +585,7 @@ export function DashboardTab({
           {logs.length === 0 ? (
             <div className="text-slate-500">هنوز رویدادی ثبت نشده است.</div>
           ) : (
-            logs.slice(0, 10).map((log) => (
+            logs.slice(0, 12).map((log) => (
               <div key={log.id} className="flex items-start gap-2 text-slate-300">
                 <span className="ltr-num shrink-0 text-[10px] text-slate-500">{formatClock(log.timestamp)}</span>
                 <span
@@ -490,7 +611,7 @@ export function DashboardTab({
       <div className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] leading-relaxed text-amber-200/80">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <span>
-          هشدار ریسک: هیچ هوش مصنوعی نمی‌تواند سود ۱۰۰٪ را در بازار رمزارز تضمین کند. قبل از فعال‌سازی ترید واقعی با کلید API، حتماً عملکرد استراتژی و یادگیری مدل را در حالت دمو (Paper) و بک‌تست آزمایش کنید و هیچ‌گاه مجوز برداشت (Withdraw) به کلید API ندهید.
+          هشدار ریسک: هیچ الگوریتمی سود ۱۰۰٪ را در بازار رمزارز تضمین نمی‌کند. در حالت دمو ربات همه سیگنال‌هایش را خودکار باز می‌کند تا عملکرد واقعی را بسنجید و مدل یاد بگیرد. قبل از فعال‌سازی ترید واقعی با کلید API حتماً مجوز برداشت (Withdraw) را غیرفعال کنید.
         </span>
       </div>
     </div>

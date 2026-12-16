@@ -1,8 +1,26 @@
-import { describe, expect, it } from 'vitest';
-import { adx, atr, bollingerBands, ema, macd, rsi, sma, supertrend } from '../indicators';
-import { analyzeCandlePatterns, analyzeMarketStructure } from '../structure';
-import { analyzeMarket } from '../analyzer';
-import { ALL_FACTORS, createInitialBrain, learnFromClosedSignal } from '../learner';
+import { describe, expect, it, vi, afterEach } from 'vitest';
+import {
+  adx,
+  atr,
+  bollingerBands,
+  computeIchimoku,
+  cumulativeVolumeDelta,
+  ema,
+  keltnerChannels,
+  macd,
+  rsi,
+  sma,
+  supertrend,
+  volumeProfilePoc,
+} from '../indicators';
+import {
+  analyzeCandlePatterns,
+  analyzeFibonacciConfluence,
+  analyzeLiquiditySweep,
+  analyzeMarketStructure,
+} from '../structure';
+import { analyzeMarket, getMacroTimeframe, gradeRank } from '../analyzer';
+import { ALL_FACTORS, ALL_REGIMES, createInitialBrain, learnFromClosedSignal, migrateBrain } from '../learner';
 import {
   closeSignalManually,
   createSignalFromAnalysis,
@@ -11,10 +29,21 @@ import {
 import { parseChannelSignal, verifyChannelSignal } from '../signalParser';
 import { runWalkForwardBacktest } from '../backtester';
 import { validatePreTradeSafety } from '../../services/exchanges';
-import { getSimulatedCandles } from '../../services/marketData';
+import {
+  clearExchangeCooldowns,
+  fetchCandles,
+  getSimulatedCandles,
+  normalizeUserSymbolInput,
+} from '../../services/marketData';
+import * as httpMod from '../../services/http';
 import { createDefaultSettings } from '../../services/storage';
-import { formatUsdt, toPersianDigitsNormalized } from '../../utils/format';
+import { formatPrice, formatUsdt, priceDecimals, toPersianDigitsNormalized } from '../../utils/format';
 import type { Candle } from '../../types/trading';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  clearExchangeCooldowns();
+});
 
 function makeTrendCandles(count: number, start: number, stepPct: number): Candle[] {
   const out: Candle[] = [];
@@ -105,8 +134,8 @@ describe('Market Structure & Patterns', () => {
   });
 });
 
-describe('9-Factor AI Analyzer', () => {
-  it('produces valid LONG analysis with consistent SL/TP geometry on uptrend', () => {
+describe('12-Factor AI Analyzer', () => {
+  it('produces valid LONG analysis with 12 factors, grade, and consistent SL/TP geometry on uptrend', () => {
     const brain = createInitialBrain();
     const candles = makeTrendCandles(200, 3000, 0.003);
     const res = analyzeMarket({
@@ -114,14 +143,19 @@ describe('9-Factor AI Analyzer', () => {
       timeframe: '15m',
       candles,
       htfCandles: candles,
+      macroCandles: candles,
       source: 'simulated',
       brain,
       minConfidence: 55,
       minRiskReward: 1.2,
     });
     expect(res).not.toBeNull();
-    expect(res!.factors).toHaveLength(9);
-    expect(res!.rawScore).toBeGreaterThan(0.2);
+    expect(res!.factors).toHaveLength(12);
+    expect(res!.macroTimeframe).toBe(getMacroTimeframe('15m'));
+    expect(['A+', 'A', 'B', 'C']).toContain(res!.grade);
+    expect(gradeRank('A+')).toBeGreaterThan(gradeRank('A'));
+    expect(gradeRank('A')).toBeGreaterThan(gradeRank('B'));
+    expect(res!.rawScore).toBeGreaterThan(0.15);
     expect(res!.confidence).toBeGreaterThanOrEqual(12);
     expect(res!.confidence).toBeLessThanOrEqual(92);
     expect(res!.stopLoss).toBeLessThan(res!.entry);
@@ -138,13 +172,38 @@ describe('9-Factor AI Analyzer', () => {
       timeframe: '15m',
       candles,
       htfCandles: candles,
+      macroCandles: candles,
       source: 'simulated',
       brain,
     });
     expect(res).not.toBeNull();
-    expect(res!.rawScore).toBeLessThan(-0.2);
+    expect(res!.factors).toHaveLength(12);
+    expect(res!.rawScore).toBeLessThan(-0.15);
     expect(res!.stopLoss).toBeGreaterThan(res!.entry);
     expect(res!.takeProfits[0]).toBeLessThan(res!.entry);
+  });
+
+  it('computes Ichimoku, Keltner, CVD, POC, liquidity sweep, and Fibonacci confluence without NaN', () => {
+    const candles = makeTrendCandles(160, 100, 0.0025);
+    const ichi = computeIchimoku(candles);
+    expect(Number.isFinite(ichi.tenkan)).toBe(true);
+    expect(Number.isFinite(ichi.kijun)).toBe(true);
+    const kc = keltnerChannels(candles);
+    expect(kc.upper[159]!).toBeGreaterThan(kc.lower[159]!);
+    const cvd = cumulativeVolumeDelta(candles);
+    expect(cvd).toHaveLength(160);
+    expect(Number.isFinite(cvd[159])).toBe(true);
+    const vp = volumeProfilePoc(candles);
+    expect(vp.poc).toBeGreaterThan(0);
+    expect(vp.vah).toBeGreaterThanOrEqual(vp.poc);
+    expect(vp.poc).toBeGreaterThanOrEqual(vp.val);
+    const atrVal = atr(candles, 14)[159] ?? 1;
+    const sweep = analyzeLiquiditySweep(candles, atrVal, 1500);
+    expect(sweep.score).toBeGreaterThanOrEqual(-1);
+    expect(sweep.score).toBeLessThanOrEqual(1);
+    const fib = analyzeFibonacciConfluence(candles, atrVal);
+    expect(fib.score).toBeGreaterThanOrEqual(-1);
+    expect(fib.score).toBeLessThanOrEqual(1);
   });
 });
 
@@ -191,12 +250,41 @@ describe('Self-Learning AI Engine', () => {
     expect(updated.weights.RANGING.ema_trend).toBeLessThan(initial.weights.RANGING.ema_trend);
     expect(updated.weights.RANGING.rsi_stoch).toBeGreaterThan(initial.weights.RANGING.rsi_stoch);
     expect(updated.slAtrMultiplier).toBeGreaterThan(initial.slAtrMultiplier);
+    expect(updated.regimeStats.RANGING.losses).toBe(1);
+    expect(updated.symbolStats.ETHUSDT.losses).toBe(1);
     expect(lesson.topWrongFactor).toBe('ema_trend');
     expect(lesson.topCorrectFactor).toBe('rsi_stoch');
 
     // Verify mean weight stays normalized close to 1.0
     const avg = ALL_FACTORS.reduce((s, f) => s + updated.weights.RANGING[f], 0) / ALL_FACTORS.length;
     expect(avg).toBeCloseTo(1.0, 1);
+  });
+
+  it('migrates legacy v1 9-factor brain safely into normalized 12-factor v2 brain', () => {
+    const legacy = {
+      version: 1,
+      generation: 14,
+      wins: 9,
+      losses: 4,
+      totalLearned: 13,
+      weights: {
+        TRENDING_UP: { ema_trend: 1.5, rsi_stoch: 0.6 },
+      },
+    } as unknown as Parameters<typeof migrateBrain>[0];
+    const migrated = migrateBrain(legacy);
+    expect(migrated.version).toBeGreaterThanOrEqual(2);
+    expect(migrated.generation).toBe(14);
+    expect(ALL_FACTORS).toHaveLength(12);
+    for (const r of ALL_REGIMES) {
+      for (const f of ALL_FACTORS) {
+        expect(Number.isFinite(migrated.weights[r][f])).toBe(true);
+        expect(migrated.weights[r][f]).toBeGreaterThan(0);
+      }
+      const mean = ALL_FACTORS.reduce((s, f) => s + migrated.weights[r][f], 0) / ALL_FACTORS.length;
+      expect(mean).toBeCloseTo(1.0, 1);
+    }
+    expect(migrated.regimeStats).toBeDefined();
+    expect(migrated.symbolStats).toBeDefined();
   });
 
   it('tightens adaptiveConfidenceBoost after a losing streak', () => {
@@ -403,12 +491,137 @@ describe('Walk-Forward Backtester & Safety Gate', () => {
         isLive: true,
       }).allowed
     ).toBe(false);
+    // Paper mode bypassDemoLimits allows opening all signals without maxOpenTrades / dailyLoss cap
+    expect(
+      validatePreTradeSafety({
+        side: 'LONG',
+        entry: 100,
+        stopLoss: 95,
+        takeProfits: [110],
+        openCount: 15,
+        dailyLossPct: 20,
+        risk,
+        marketType: 'futures',
+        isLive: false,
+        bypassDemoLimits: true,
+      }).allowed
+    ).toBe(true);
+
+    // Live mode MUST NEVER bypass daily loss limit even if bypassDemoLimits is passed true
+    expect(
+      validatePreTradeSafety({
+        side: 'LONG',
+        entry: 100,
+        stopLoss: 95,
+        takeProfits: [110],
+        openCount: 15,
+        dailyLossPct: 20,
+        risk,
+        marketType: 'futures',
+        isLive: true,
+        bypassDemoLimits: true,
+      }).allowed
+    ).toBe(false);
   });
 
-  it('formats negative USDT and Persian digits accurately', () => {
+  it('formats negative USDT, micro-cap prices up to 9 decimals, and Persian digits accurately', () => {
     expect(formatUsdt(-12.5)).toBe('-$12.50');
     expect(formatUsdt(-12.5, true)).toBe('-$12.50');
     expect(formatUsdt(12.5, true)).toBe('+$12.50');
+    expect(priceDecimals(96500)).toBe(2);
+    expect(priceDecimals(0.00001842)).toBe(8);
+    expect(priceDecimals(0.000000842)).toBe(9);
+    expect(formatPrice(0.00001842)).toBe('0.00001842');
     expect(toPersianDigitsNormalized('۱۲۳.۴۵ و ٦٧٨')).toBe('123.45 و 678');
+  });
+
+  it('normalizes user coin symbols (English, Toobit/OKX swap, Persian)', () => {
+    expect(normalizeUserSymbolInput('pepe')).toBe('PEPEUSDT');
+    expect(normalizeUserSymbolInput('#AVAX/USDT')).toBe('AVAXUSDT');
+    expect(normalizeUserSymbolInput('BTC-SWAP-USDT')).toBe('BTCUSDT');
+    expect(normalizeUserSymbolInput('ETH-USDT-SWAP')).toBe('ETHUSDT');
+    expect(normalizeUserSymbolInput('SOLUSDT.P')).toBe('SOLUSDT');
+    expect(normalizeUserSymbolInput('بیت کوین')).toBe('BTCUSDT');
+  });
+
+  it('returns simulated candles only when mode is simulated and never fakes live prices on failure', async () => {
+    const sim = await fetchCandles({ symbol: 'BTCUSDT', timeframe: '15m', mode: 'simulated', limit: 60 });
+    expect(sim.source).toBe('simulated');
+    expect(sim.candles).toHaveLength(60);
+
+    vi.spyOn(httpMod, 'httpRequest').mockRejectedValue(new Error('network down'));
+    const live = await fetchCandles({ symbol: 'NEWCOINUSDT', timeframe: '15m', mode: 'auto', limit: 60 });
+    expect(live.source).toBeNull();
+    expect(live.candles).toHaveLength(0);
+    expect(live.errorFa).toBeTruthy();
+  });
+
+  it('scales Toobit 1000PEPE-SWAP-USDT futures candles and patches exact Toobit ticker field p', async () => {
+    const klineRows = Array.from({ length: 120 }, (_, i) => [
+      (1_700_000_000 + i * 900) * 1000,
+      '0.0180',
+      '0.0185',
+      '0.0178',
+      '0.0182',
+      '1000',
+    ]);
+    vi.spyOn(httpMod, 'httpRequest').mockImplementation(async ({ url }) => {
+      if (url.includes('symbol=PEPE-SWAP-USDT') && url.includes('klines')) {
+        return { ok: false, status: 400, data: { code: -1121, msg: 'Invalid symbol' } };
+      }
+      if (url.includes('symbol=1000PEPE-SWAP-USDT') && url.includes('klines')) {
+        return { ok: true, status: 200, data: klineRows };
+      }
+      if (url.includes('ticker/price')) {
+        // Simulates Toobit spot/contract returning raw 1000x price (must be ignored by 15% guard on scaled PEPE)
+        return { ok: true, status: 200, data: { s: 'PEPE-SWAP-USDT', p: '0.0183' } };
+      }
+      return { ok: false, status: 404, data: {} };
+    });
+
+    const pepe = await fetchCandles({
+      symbol: 'PEPEUSDT',
+      timeframe: '15m',
+      mode: 'toobit',
+      preferredExchange: 'toobit',
+      marketType: 'futures',
+      limit: 120,
+      ignoreCooldown: true,
+    });
+    expect(pepe.source).toBe('toobit');
+    expect(pepe.marketTypeUsed).toBe('futures');
+    expect(pepe.candles[pepe.candles.length - 1].close).toBeCloseTo(0.0000182, 9);
+
+    // And for BTCUSDT, Toobit exact ticker `p` within 15% patches the latest close
+    vi.spyOn(httpMod, 'httpRequest').mockImplementation(async ({ url }) => {
+      if (url.includes('klines')) {
+        return {
+          ok: true,
+          status: 200,
+          data: Array.from({ length: 120 }, (_, i) => [
+            (1_700_000_000 + i * 900) * 1000,
+            '95000',
+            '95200',
+            '94900',
+            '95100',
+            '50',
+          ]),
+        };
+      }
+      if (url.includes('ticker/price')) {
+        return { ok: true, status: 200, data: [{ s: 'BTC-SWAP-USDT', p: '95420.5' }] };
+      }
+      return { ok: false, status: 404, data: {} };
+    });
+    const btc = await fetchCandles({
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      mode: 'toobit',
+      preferredExchange: 'toobit',
+      marketType: 'futures',
+      limit: 120,
+      ignoreCooldown: true,
+    });
+    expect(btc.candles[btc.candles.length - 1].close).toBeCloseTo(95420.5, 2);
   });
 });

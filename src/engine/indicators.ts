@@ -383,3 +383,170 @@ export function lastValid(series: Array<number | null>, fallback = 0): number {
   }
   return fallback;
 }
+
+export interface KeltnerSeries {
+  upper: Array<number | null>;
+  middle: Array<number | null>;
+  lower: Array<number | null>;
+}
+
+export function keltnerChannels(candles: Candle[], period = 20, mult = 1.5): KeltnerSeries {
+  const closes = candles.map((c) => c.close);
+  const middle = ema(closes, period);
+  const atrSeries = atr(candles, period);
+  const upper: Array<number | null> = new Array(candles.length).fill(null);
+  const lower: Array<number | null> = new Array(candles.length).fill(null);
+  for (let i = 0; i < candles.length; i++) {
+    if (middle[i] !== null && atrSeries[i] !== null) {
+      upper[i] = (middle[i] as number) + mult * (atrSeries[i] as number);
+      lower[i] = (middle[i] as number) - mult * (atrSeries[i] as number);
+    }
+  }
+  return { upper, middle, lower };
+}
+
+export interface IchimokuSnapshot {
+  tenkan: number;
+  kijun: number;
+  spanA: number;
+  spanB: number;
+  futureSpanA: number;
+  futureSpanB: number;
+  chikouAbovePrice: boolean;
+  ready: boolean;
+}
+
+function donchianMid(candles: Candle[], endIdx: number, period: number): number {
+  const start = Math.max(0, endIdx - period + 1);
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let i = start; i <= endIdx; i++) {
+    if (candles[i].high > hi) hi = candles[i].high;
+    if (candles[i].low < lo) lo = candles[i].low;
+  }
+  return (hi + lo) / 2;
+}
+
+export function computeIchimoku(candles: Candle[]): IchimokuSnapshot {
+  const len = candles.length;
+  const last = len - 1;
+  const price = candles[last]?.close ?? 0;
+  if (len < 78) {
+    return {
+      tenkan: price,
+      kijun: price,
+      spanA: price,
+      spanB: price,
+      futureSpanA: price,
+      futureSpanB: price,
+      chikouAbovePrice: true,
+      ready: false,
+    };
+  }
+
+  const tenkan = donchianMid(candles, last, 9);
+  const kijun = donchianMid(candles, last, 26);
+  const futureSpanA = (tenkan + kijun) / 2;
+  const futureSpanB = donchianMid(candles, last, 52);
+
+  // Current cloud (Kumo) is plotted 26 bars ahead, so today's cloud comes from index (last - 26)
+  const cloudIdx = last - 26;
+  const pastTenkan = donchianMid(candles, cloudIdx, 9);
+  const pastKijun = donchianMid(candles, cloudIdx, 26);
+  const spanA = (pastTenkan + pastKijun) / 2;
+  const spanB = donchianMid(candles, cloudIdx, 52);
+
+  // Chikou span is current close compared against price 26 bars ago
+  const chikouAbovePrice = price > candles[last - 26].close;
+
+  return {
+    tenkan,
+    kijun,
+    spanA,
+    spanB,
+    futureSpanA,
+    futureSpanB,
+    chikouAbovePrice,
+    ready: true,
+  };
+}
+
+/**
+ * Approximates Cumulative Volume Delta (CVD) using intrabar close-location value (CLV).
+ */
+export function cumulativeVolumeDelta(candles: Candle[]): number[] {
+  const out: number[] = new Array(candles.length).fill(0);
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const range = c.high - c.low;
+    const clv = range > 1e-12 ? ((c.close - c.low) - (c.high - c.close)) / range : 0;
+    const delta = clv * c.volume;
+    out[i] = i === 0 ? delta : out[i - 1] + delta;
+  }
+  return out;
+}
+
+export interface VolumeProfileResult {
+  poc: number;
+  vah: number;
+  val: number;
+}
+
+/**
+ * Computes approximate Volume Profile Point of Control (POC) and 70% Value Area.
+ */
+export function volumeProfilePoc(candles: Candle[], bins = 24, window = 100): VolumeProfileResult {
+  const len = candles.length;
+  if (len === 0) return { poc: 0, vah: 0, val: 0 };
+  const slice = candles.slice(Math.max(0, len - window));
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const c of slice) {
+    if (c.low < minP) minP = c.low;
+    if (c.high > maxP) maxP = c.high;
+  }
+  const span = maxP - minP;
+  if (span <= 1e-12) {
+    const p = slice[slice.length - 1].close;
+    return { poc: p, vah: p, val: p };
+  }
+
+  const hist = new Array<number>(bins).fill(0);
+  const step = span / bins;
+  let totalVol = 0;
+  for (const c of slice) {
+    const tp = (c.high + c.low + c.close) / 3;
+    const idx = Math.min(bins - 1, Math.max(0, Math.floor((tp - minP) / step)));
+    hist[idx] += c.volume;
+    totalVol += c.volume;
+  }
+
+  let pocIdx = 0;
+  for (let i = 1; i < bins; i++) {
+    if (hist[i] > hist[pocIdx]) pocIdx = i;
+  }
+
+  let lo = pocIdx;
+  let hi = pocIdx;
+  let acc = hist[pocIdx];
+  const target = totalVol * 0.7;
+  while (acc < target && (lo > 0 || hi < bins - 1)) {
+    const leftVol = lo > 0 ? hist[lo - 1] : -1;
+    const rightVol = hi < bins - 1 ? hist[hi + 1] : -1;
+    if (rightVol >= leftVol && hi < bins - 1) {
+      hi++;
+      acc += hist[hi];
+    } else if (lo > 0) {
+      lo--;
+      acc += hist[lo];
+    } else {
+      break;
+    }
+  }
+
+  return {
+    poc: minP + (pocIdx + 0.5) * step,
+    vah: minP + (hi + 1) * step,
+    val: minP + lo * step,
+  };
+}

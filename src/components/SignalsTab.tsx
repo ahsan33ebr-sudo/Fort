@@ -9,8 +9,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  PROVIDER_LABEL,
   REGIME_LABEL_FA,
   type LearningLesson,
+  type SignalGrade,
   type TrackedSignal,
 } from '../types/trading';
 import { isSignalOpen } from '../engine/tracker';
@@ -27,6 +29,7 @@ import {
 interface SignalsTabProps {
   signals: TrackedSignal[];
   lessonsById: Record<string, LearningLesson>;
+  paperAutoAll: boolean;
   onCloseSignal: (id: string) => void;
   onClearHistory: () => void;
   onSelectSymbol: (symbol: string) => void;
@@ -50,9 +53,17 @@ const SOURCE_LABEL: Record<TrackedSignal['source'], string> = {
   manual: 'ورود دستی/کانال',
 };
 
+const GRADE_STYLE: Record<SignalGrade, string> = {
+  'A+': 'bg-teal-400/20 text-teal-200',
+  A: 'bg-emerald-500/20 text-emerald-300',
+  B: 'bg-sky-500/20 text-sky-300',
+  C: 'bg-slate-800 text-slate-400',
+};
+
 export function SignalsTab({
   signals,
   lessonsById,
+  paperAutoAll,
   onCloseSignal,
   onClearHistory,
   onSelectSymbol,
@@ -64,11 +75,63 @@ export function SignalsTab({
   const wins = closedList.filter((s) => s.status === 'WIN').length;
   const losses = closedList.filter((s) => s.status === 'LOSS').length;
   const winRate = wins + losses > 0 ? Math.round((wins / (wins + losses)) * 100) : 0;
+  const totalNetPnl = closedList.reduce((acc, s) => acc + s.totalPnlUsdt, 0) +
+    openList.reduce((acc, s) => acc + s.totalPnlUsdt, 0);
+  const totalR = closedList.reduce((acc, s) => acc + s.rMultiple, 0);
 
   const list = filter === 'open' ? openList : closedList;
 
   return (
     <div className="space-y-4">
+      {/* Live Performance Scorecard */}
+      <section className="glass-card rounded-2xl p-3">
+        <div className="mb-2 flex items-center justify-between text-[10px]">
+          <span className="font-bold text-slate-200">کارنامه واقعی سیگنال‌های صادرشده</span>
+          {paperAutoAll && (
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+              باز کردن خودکار همه سیگنال‌ها فعال ✓
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-4 gap-1.5 text-center">
+          <div className="rounded-xl bg-slate-900/80 p-2">
+            <div className="text-[9px] text-slate-400">کل / باز</div>
+            <div className="ltr-num text-xs font-extrabold text-white">
+              {signals.length} / {openList.length}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-900/80 p-2">
+            <div className="text-[9px] text-slate-400">برد / ضرر</div>
+            <div className="ltr-num text-xs font-extrabold">
+              <span className="text-emerald-300">{wins}</span>
+              <span className="text-slate-500"> / </span>
+              <span className="text-rose-300">{losses}</span>
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-900/80 p-2">
+            <div className="text-[9px] text-slate-400">نرخ برد</div>
+            <div className="ltr-num text-xs font-extrabold text-sky-300">
+              {wins + losses > 0 ? `${winRate}%` : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-900/80 p-2">
+            <div className="text-[9px] text-slate-400">سود/ضرر کل</div>
+            <div
+              className={`ltr-num text-xs font-extrabold ${
+                totalNetPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {formatUsdt(totalNetPnl, true)}
+            </div>
+          </div>
+        </div>
+        {wins + losses > 0 && (
+          <div className="mt-1.5 text-left text-[10px] text-slate-400">
+            مجموع R معاملات بسته‌شده: <strong className={`ltr-num ${totalR >= 0 ? 'text-teal-300' : 'text-rose-300'}`}>{formatR(totalR)}</strong>
+          </div>
+        )}
+      </section>
+
       {/* Sub-tabs */}
       <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-900/90 p-1.5">
         <button
@@ -91,26 +154,15 @@ export function SignalsTab({
         </button>
       </div>
 
-      {/* History Summary Strip */}
+      {/* Clear History Bar */}
       {filter === 'history' && closedList.length > 0 && (
-        <div className="glass-elevated flex items-center justify-between rounded-2xl px-4 py-2.5 text-xs">
-          <div className="flex items-center gap-4">
-            <span className="text-emerald-300">
-              برد: <strong className="ltr-num">{wins}</strong>
-            </span>
-            <span className="text-rose-300">
-              ضرر: <strong className="ltr-num">{losses}</strong>
-            </span>
-            <span className="text-sky-300">
-              نرخ برد: <strong className="ltr-num">{winRate}%</strong>
-            </span>
-          </div>
+        <div className="flex justify-end">
           <button
             onClick={onClearHistory}
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[10px] text-slate-300 hover:bg-rose-500/20 hover:text-rose-300"
           >
             <Trash2 className="h-3 w-3" />
-            پاکسازی
+            پاکسازی لیست تاریخچه (دانش AI حفظ می‌شود)
           </button>
         </div>
       )}
@@ -124,7 +176,7 @@ export function SignalsTab({
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
             {filter === 'open'
-              ? 'از داشبورد یا بخش تحلیل یک سیگنال باز کنید یا در تنظیمات «ترید خودکار» را فعال نمایید.'
+              ? 'در حالت دمو به محض پیدا شدن سیگنال باکیفیت توسط موتور ۱۲ فکتوره، ربات به‌طور خودکار آن را باز می‌کند.'
               : 'به محض برخورد هر سیگنال به SL یا TP، نتیجه دقیق و درس یادگیری هوش مصنوعی اینجا ثبت می‌شود.'}
           </p>
         </div>
@@ -136,11 +188,10 @@ export function SignalsTab({
             const open = isSignalOpen(sig);
             const lesson = sig.lessonId ? lessonsById[sig.lessonId] : undefined;
 
-            // Compute visual position along SL -> final TP bar
             const finalTp = sig.takeProfits[sig.takeProfits.length - 1] ?? sig.entry;
             const lo = Math.min(sig.initialStopLoss, finalTp);
             const hi = Math.max(sig.initialStopLoss, finalTp);
-            const span = Math.max(hi - lo, 1e-9);
+            const span = Math.max(hi - lo, 1e-12);
             const posPct = (px: number) =>
               clamp((isLong ? (px - sig.initialStopLoss) / span : (sig.initialStopLoss - px) / span) * 100, 0, 100);
             const entryPct = posPct(sig.entry);
@@ -164,6 +215,11 @@ export function SignalsTab({
                   <button onClick={() => onSelectSymbol(sig.symbol)} className="text-right">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="ltr-num text-sm font-extrabold text-white">{sig.symbol}</span>
+                      {sig.grade && (
+                        <span className={`ltr-num rounded px-1.5 py-0.5 text-[9px] font-black ${GRADE_STYLE[sig.grade]}`}>
+                          {sig.grade}
+                        </span>
+                      )}
                       <span
                         className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
                           isLong ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
@@ -183,6 +239,7 @@ export function SignalsTab({
                     </div>
                     <div className="mt-1 text-[10px] text-slate-400">
                       {sig.channelName ? `${SOURCE_LABEL[sig.source]} · ${sig.channelName}` : SOURCE_LABEL[sig.source]} ·{' '}
+                      {sig.priceSource ? `${PROVIDER_LABEL[sig.priceSource]} · ` : ''}
                       {sig.executionMode === 'paper' ? 'دمو' : `واقعی (${sig.exchangeUsed?.toUpperCase()})`} ·{' '}
                       {formatTimeAgoFa(sig.createdAt)} · مدت: {formatDurationFa(sig.createdAt, sig.closedAt)}
                     </div>
@@ -209,7 +266,6 @@ export function SignalsTab({
                       className="absolute inset-y-0 rounded-full bg-gradient-to-r from-rose-500/70 via-slate-500/50 to-emerald-400/80"
                       style={{ left: '0%', right: '0%', opacity: 0.35 }}
                     />
-                    {/* Fill between entry and current */}
                     <div
                       className={`absolute inset-y-0 rounded-full ${
                         curPct >= entryPct ? 'bg-emerald-400' : 'bg-rose-500'
@@ -219,13 +275,11 @@ export function SignalsTab({
                         width: `${Math.max(1.5, Math.abs(curPct - entryPct))}%`,
                       }}
                     />
-                    {/* Entry marker */}
                     <div
                       className="absolute -top-0.5 h-3 w-0.5 bg-sky-300"
                       style={{ left: `${entryPct}%` }}
                       title="Entry"
                     />
-                    {/* Current price dot */}
                     <div
                       className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-slate-950 bg-white shadow"
                       style={{ left: `${curPct}%` }}
@@ -285,7 +339,6 @@ export function SignalsTab({
                   </div>
                 )}
 
-                {/* AI Post-Mortem Lesson when closed */}
                 {lesson && (
                   <div className="mt-2.5 rounded-xl border border-violet-500/25 bg-violet-500/10 p-2.5 text-[11px]">
                     <div className="flex items-center gap-1.5 font-bold text-violet-200">

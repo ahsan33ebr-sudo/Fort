@@ -8,12 +8,13 @@ import type {
   TrackedSignal,
 } from '../types/trading';
 import { analyzeMarket } from './analyzer';
-import { learnFromClosedSignal } from './learner';
+import { learnFromClosedSignal, migrateBrain } from './learner';
 import { createSignalFromAnalysis, evaluateSignalStep, isSignalOpen } from './tracker';
 
 export interface BacktestOptions {
   candlesBySymbol: Record<string, Candle[]>;
   htfCandlesBySymbol?: Record<string, Candle[]>;
+  macroCandlesBySymbol?: Record<string, Candle[]>;
   timeframe: Timeframe;
   initialBrain: AIBrainState;
   risk: RiskConfig;
@@ -36,6 +37,7 @@ export function runWalkForwardBacktest(options: BacktestOptions): {
   const {
     candlesBySymbol,
     htfCandlesBySymbol,
+    macroCandlesBySymbol,
     timeframe,
     risk,
     initialBalance,
@@ -43,7 +45,7 @@ export function runWalkForwardBacktest(options: BacktestOptions): {
     stepBars = 2,
   } = options;
 
-  let brain: AIBrainState = structuredClone(options.initialBrain);
+  let brain: AIBrainState = migrateBrain(structuredClone(options.initialBrain));
   const symbols = Object.keys(candlesBySymbol).filter((s) => candlesBySymbol[s].length >= 90);
 
   let balance = initialBalance;
@@ -55,8 +57,9 @@ export function runWalkForwardBacktest(options: BacktestOptions): {
   for (const symbol of symbols) {
     const candles = candlesBySymbol[symbol];
     const htfAll = htfCandlesBySymbol?.[symbol];
+    const macroAll = macroCandlesBySymbol?.[symbol];
     let active: TrackedSignal | null = null;
-    const warmup = 65;
+    const warmup = 80;
 
     for (let i = warmup; i < candles.length - 1; i++) {
       const bar = candles[i];
@@ -77,6 +80,7 @@ export function runWalkForwardBacktest(options: BacktestOptions): {
           trades.push({
             symbol,
             side: active.side,
+            grade: active.grade ?? 'B',
             entryTime: active.activatedAt ?? active.createdAt,
             exitTime: barMs,
             entry: active.fillPrice,
@@ -102,16 +106,19 @@ export function runWalkForwardBacktest(options: BacktestOptions): {
 
       const slice = candles.slice(Math.max(0, i - 180), i + 1);
       const htfSlice = htfAll ? htfAll.filter((c) => c.time <= bar.time) : undefined;
+      const macroSlice = macroAll ? macroAll.filter((c) => c.time <= bar.time) : undefined;
 
       const analysis = analyzeMarket({
         symbol,
         timeframe,
         candles: slice,
         htfCandles: htfSlice,
+        macroCandles: macroSlice,
         source: 'simulated',
         brain,
-        minConfidence: Math.max(52, risk.minConfidence - 4),
+        minConfidence: Math.max(54, risk.minConfidence - 3),
         minRiskReward: risk.minRiskReward,
+        minSignalGrade: risk.minSignalGrade === 'A+' ? 'A' : 'B',
         includeOverlays: false,
       });
 

@@ -9,23 +9,24 @@ import {
   Shield,
   WifiOff,
 } from 'lucide-react';
-import type {
-  AIBrainState,
-  ActivityLog,
-  AnalysisResult,
-  AppSettings,
-  BacktestReport,
-  Candle,
-  ChannelStats,
-  DataSourceOrigin,
-  IncomingNotificationEvent,
-  LearningLesson,
-  ParsedChannelSignal,
-  TickerInfo,
-  Timeframe,
-  TrackedSignal,
+import {
+  PROVIDER_LABEL,
+  type AIBrainState,
+  type ActivityLog,
+  type AnalysisResult,
+  type AppSettings,
+  type BacktestReport,
+  type Candle,
+  type ChannelStats,
+  type DataSourceOrigin,
+  type IncomingNotificationEvent,
+  type LearningLesson,
+  type ParsedChannelSignal,
+  type TickerInfo,
+  type Timeframe,
+  type TrackedSignal,
 } from './types/trading';
-import { analyzeMarket, getHigherTimeframe } from './engine/analyzer';
+import { analyzeMarket, getHigherTimeframe, getMacroTimeframe } from './engine/analyzer';
 import { runWalkForwardBacktest } from './engine/backtester';
 import { createInitialBrain, learnFromClosedSignal } from './engine/learner';
 import { parseChannelSignal, verifyChannelSignal } from './engine/signalParser';
@@ -41,6 +42,10 @@ import {
   buildTickerFromCandles,
   clearExchangeCooldowns,
   fetchCandles,
+  fetchFundingRate,
+  mapWithConcurrency,
+  normalizeUserSymbolInput,
+  validateAndLookupSymbol,
 } from './services/marketData';
 import {
   checkNotificationListenerPermission,
@@ -72,12 +77,9 @@ import { SignalsTab } from './components/SignalsTab';
 
 type TabId = 'dashboard' | 'analyzer' | 'signals' | 'channels' | 'brain' | 'settings';
 
-const SOURCE_BADGE: Record<DataSourceOrigin, { label: string; cls: string }> = {
-  toobit: { label: 'زنده · Toobit', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  binance: { label: 'زنده · Binance', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  bybit: { label: 'زنده · Bybit', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  simulated: { label: 'دیتای شبیه‌سازی', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-};
+export type AddCoinOutcome =
+  | { ok: true; symbol: string; messageFa: string }
+  | { ok: false; messageFa: string };
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -91,9 +93,11 @@ export function App() {
 
   const [candlesBySymbol, setCandlesBySymbol] = useState<Record<string, Candle[]>>({});
   const htfCandlesRef = useRef<Record<string, Candle[]>>({});
+  const macroCandlesRef = useRef<Record<string, Candle[]>>({});
   const [tickers, setTickers] = useState<Record<string, TickerInfo>>({});
   const [analyses, setAnalyses] = useState<Record<string, AnalysisResult>>({});
-  const [dataOrigin, setDataOrigin] = useState<DataSourceOrigin>('simulated');
+  const [fetchErrors, setFetchErrors] = useState<Record<string, string>>({});
+  const [dataOrigin, setDataOrigin] = useState<DataSourceOrigin | 'offline'>('offline');
 
   const [isScanning, setIsScanning] = useState(false);
   const [countdownSec, setCountdownSec] = useState(45);
@@ -138,7 +142,7 @@ export function App() {
   }, [candlesBySymbol]);
 
   const pushLog = useCallback((level: ActivityLog['level'], messageFa: string) => {
-    setLogs((prev) => [{ id: generateId('log'), timestamp: Date.now(), level, messageFa }, ...prev].slice(0, 60));
+    setLogs((prev) => [{ id: generateId('log'), timestamp: Date.now(), level, messageFa }, ...prev].slice(0, 80));
   }, []);
 
   const showToast = useCallback((text: string, tone: 'info' | 'success' | 'error' = 'info') => {
@@ -146,7 +150,7 @@ export function App() {
     setToast({ id, text, tone });
     window.setTimeout(() => {
       setToast((cur) => (cur?.id === id ? null : cur));
-    }, 3600);
+    }, 3800);
   }, []);
 
   // Computed portfolio metrics
@@ -254,14 +258,26 @@ export function App() {
       const curSettings = settingsRef.current;
       const curSignals = signalsRef.current;
       const openList = curSignals.filter(isSignalOpen);
+      const isPaper = curSettings.executionMode === 'paper';
       const side: 'LONG' | 'SHORT' =
-        sideOverride ?? (analysis.side === 'NEUTRAL' ? (analysis.rawScore >= 0 ? 'LONG' : 'SHORT') : analysis.side);
+        sideOverride ?? (analysis.side === 'NEUTRAL' ? analysis.candidateSide : analysis.side);
 
       if (openList.some((s) => s.symbol === analysis.symbol)) {
         if (!isAuto) showToast(`روی ${analysis.symbol} یک معامله فعال وجود دارد.`, 'error');
         return;
       }
 
+      // Avoid auto-reopening on the exact same candle if a signal on this (symbol, side) already ran
+      if (
+        isAuto &&
+        curSignals.some(
+          (s) => s.symbol === analysis.symbol && s.side === side && s.entryBarTime === analysis.barTime
+        )
+      ) {
+        return;
+      }
+
+      const bypassDemoLimits = isPaper && curSettings.risk.paperOpenAllSignals;
       const gate = validatePreTradeSafety({
         side,
         entry: analysis.entry,
@@ -271,7 +287,8 @@ export function App() {
         dailyLossPct: dailyLossRef.current,
         risk: curSettings.risk,
         marketType: curSettings.marketType,
-        isLive: curSettings.executionMode === 'live',
+        isLive: !isPaper,
+        bypassDemoLimits,
       });
       if (!gate.allowed) {
         if (!isAuto) showToast(gate.reasonFa ?? 'شرایط مدیریت ریسک برقرار نیست', 'error');
@@ -279,15 +296,20 @@ export function App() {
         return;
       }
 
+      // Keep risk sizing consistent in demo even when testing many signals simultaneously
+      const sizingBalance = isPaper
+        ? Math.max(curSettings.paperInitialBalance, equityRef.current)
+        : Math.max(equityRef.current, 100);
+
       const candidate = createSignalFromAnalysis({
         analysis,
         sideOverride: side,
-        balanceUsdt: Math.max(equityRef.current, 100),
+        balanceUsdt: sizingBalance,
         risk: curSettings.risk,
         executionMode: curSettings.executionMode,
       });
 
-      if (curSettings.executionMode === 'live') {
+      if (!isPaper) {
         const res = await placeLiveExchangeOrder({
           exchange: curSettings.exchange,
           marketType: curSettings.marketType,
@@ -318,11 +340,12 @@ export function App() {
         return updated;
       });
 
-      const msg = `${isAuto ? 'ورود خودکار ' : ''}${candidate.symbol} (${candidate.side}) در ${formatPrice(candidate.entry)} · SL: ${formatPrice(candidate.initialStopLoss)} · TP1: ${formatPrice(candidate.takeProfits[0])}`;
+      const srcTag = PROVIDER_LABEL[analysis.source];
+      const msg = `${isAuto ? 'ورود خودکار ' : ''}${candidate.symbol} (${candidate.side} · گرید ${analysis.grade}) در ${formatPrice(candidate.entry)} [${srcTag}] · SL: ${formatPrice(candidate.initialStopLoss)} · TP1: ${formatPrice(candidate.takeProfits[0])}`;
       pushLog('success', msg);
       if (!isAuto) showToast(`سیگنال ${candidate.symbol} باز شد و در حال پایش SL/TP است.`, 'success');
       if (curSettings.alertsEnabled) {
-        sendAlertNotification(`سیگنال جدید: ${candidate.symbol} ${candidate.side}`, msg).catch(() => {});
+        sendAlertNotification(`سیگنال ${analysis.grade}: ${candidate.symbol} ${candidate.side}`, msg).catch(() => {});
       }
     },
     [pushLog, showToast]
@@ -332,48 +355,74 @@ export function App() {
   const verifyChannelWithAI = useCallback(async (parsed: ParsedChannelSignal) => {
     const curSettings = settingsRef.current;
     const htf = getHigherTimeframe(curSettings.timeframe);
+    const macro = getMacroTimeframe(curSettings.timeframe);
     let candles = candlesRef.current[parsed.symbol];
-    let source: DataSourceOrigin = 'simulated';
-    if (!candles || candles.length < 60) {
+    let source: DataSourceOrigin | null = candles && candles.length > 0 ? tickers[parsed.symbol]?.source ?? null : null;
+    if (!candles || candles.length < 60 || !source) {
       const fetched = await fetchCandles({
         symbol: parsed.symbol,
         timeframe: curSettings.timeframe,
         mode: curSettings.dataSourceMode,
+        preferredExchange: curSettings.exchange,
+        marketType: curSettings.marketType,
+        ignoreCooldown: true,
       });
       candles = fetched.candles;
       source = fetched.source;
     }
     const htfFetched =
-      htf !== curSettings.timeframe
+      source
         ? await fetchCandles({
             symbol: parsed.symbol,
             timeframe: htf,
             mode: curSettings.dataSourceMode,
+            preferredExchange: curSettings.exchange,
+            marketType: curSettings.marketType,
             limit: 120,
           }).catch(() => null)
         : null;
+    const macroFetched =
+      source && macro !== htf
+        ? await fetchCandles({
+            symbol: parsed.symbol,
+            timeframe: macro,
+            mode: curSettings.dataSourceMode,
+            preferredExchange: curSettings.exchange,
+            marketType: curSettings.marketType,
+            limit: 100,
+          }).catch(() => null)
+        : htfFetched;
 
-    const analysis = analyzeMarket({
-      symbol: parsed.symbol,
-      timeframe: curSettings.timeframe,
-      candles,
-      htfCandles: htfFetched?.candles,
-      source,
-      brain: brainRef.current,
-      minConfidence: curSettings.risk.minConfidence,
-      minRiskReward: curSettings.risk.minRiskReward,
-    });
+    const analysis =
+      source && candles.length >= 60
+        ? analyzeMarket({
+            symbol: parsed.symbol,
+            timeframe: curSettings.timeframe,
+            candles,
+            htfCandles: htfFetched?.candles,
+            macroCandles: macroFetched?.candles,
+            source,
+            marketTypeUsed: curSettings.marketType,
+            brain: brainRef.current,
+            minConfidence: curSettings.risk.minConfidence,
+            minRiskReward: curSettings.risk.minRiskReward,
+            minSignalGrade: curSettings.risk.minSignalGrade,
+          })
+        : null;
     const marketPrice = candles[candles.length - 1]?.close ?? parsed.entry ?? 0;
     const verification = verifyChannelSignal(parsed, analysis, marketPrice);
     return { verification, analysis, marketPrice };
-  }, []);
+  }, [tickers]);
 
   // Open channel signal (manual or from Telegram/Notification listener)
   const handleChannelSignal = useCallback(
     async (parsed: ParsedChannelSignal, autoMode: boolean) => {
       const curSettings = settingsRef.current;
       const { verification, analysis, marketPrice } = await verifyChannelWithAI(parsed);
-      if (marketPrice <= 0) return;
+      if (marketPrice <= 0) {
+        if (!autoMode) showToast(`قیمت زنده ${parsed.symbol} دریافت نشد.`, 'error');
+        return;
+      }
 
       const approved =
         verification.verdict !== 'REJECT' && verification.score >= curSettings.risk.minChannelAiScore;
@@ -399,6 +448,7 @@ export function App() {
         return;
       }
 
+      const isPaper = curSettings.executionMode === 'paper';
       const candidate = createSignalFromChannel({
         parsed,
         marketPrice,
@@ -419,7 +469,8 @@ export function App() {
         dailyLossPct: dailyLossRef.current,
         risk: curSettings.risk,
         marketType: curSettings.marketType,
-        isLive: curSettings.executionMode === 'live',
+        isLive: !isPaper,
+        bypassDemoLimits: isPaper && curSettings.risk.paperOpenAllSignals,
       });
       if (!gate.allowed) {
         if (!autoMode) showToast(gate.reasonFa ?? 'محدودیت مدیریت ریسک', 'error');
@@ -427,7 +478,7 @@ export function App() {
         return;
       }
 
-      if (curSettings.executionMode === 'live') {
+      if (!isPaper) {
         const res = await placeLiveExchangeOrder({
           exchange: curSettings.exchange,
           marketType: curSettings.marketType,
@@ -525,189 +576,356 @@ export function App() {
     }
   }, [handleChannelSignal, pushLog]);
 
-  // Full Market Scan + Open Signal SL/TP Evaluation + Self-Learning
-  const scanMarket = useCallback(async () => {
-    if (isScanningRef.current) return;
-    isScanningRef.current = true;
-    setIsScanning(true);
-
-    try {
+  // Analyze & update a single symbol's triple-timeframe snapshot
+  const refreshSingleSymbol = useCallback(
+    async (sym: string, ignoreCooldown = false) => {
       const curSettings = settingsRef.current;
       const curBrain = brainRef.current;
       const tf = curSettings.timeframe;
       const htf = getHigherTimeframe(tf);
+      const macro = getMacroTimeframe(tf);
 
-      // Include any symbols from open signals even if removed from watchlist
-      const openSymbols = signalsRef.current.filter(isSignalOpen).map((s) => s.symbol);
-      const allSymbols = Array.from(new Set([...curSettings.watchlist, ...openSymbols]));
-
-      const nextCandles: Record<string, Candle[]> = { ...candlesRef.current };
-      const nextHtf: Record<string, Candle[]> = { ...htfCandlesRef.current };
-      const nextTickers: Record<string, TickerInfo> = {};
-      const nextAnalyses: Record<string, AnalysisResult> = {};
-      let primaryOrigin: DataSourceOrigin = 'simulated';
-      const freshBars: Record<string, Candle> = {};
-
-      await Promise.all(
-        allSymbols.map(async (sym) => {
-          const primary = await fetchCandles({
-            symbol: sym,
-            timeframe: tf,
-            mode: curSettings.dataSourceMode,
-            limit: 220,
-          });
-          if (primary.source !== 'simulated') primaryOrigin = primary.source;
-          nextCandles[sym] = primary.candles;
-
-          let htfData = primary.candles;
-          if (htf !== tf) {
-            const h = await fetchCandles({
-              symbol: sym,
-              timeframe: htf,
-              mode: curSettings.dataSourceMode,
-              limit: 120,
-            });
-            htfData = h.candles;
-            nextHtf[sym] = h.candles;
-          }
-
-          if (primary.candles.length > 0) {
-            freshBars[sym] = primary.candles[primary.candles.length - 1];
-            nextTickers[sym] = buildTickerFromCandles(sym, primary.candles, tf, primary.source);
-          }
-
-          const res = analyzeMarket({
-            symbol: sym,
-            timeframe: tf,
-            candles: primary.candles,
-            htfCandles: htfData,
-            source: primary.source,
-            brain: curBrain,
-            minConfidence: curSettings.risk.minConfidence,
-            minRiskReward: curSettings.risk.minRiskReward,
-          });
-          if (res) nextAnalyses[sym] = res;
-        })
-      );
-
-      setCandlesBySymbol(nextCandles);
-      candlesRef.current = nextCandles;
-      htfCandlesRef.current = nextHtf;
-      setTickers(nextTickers);
-      setAnalyses(nextAnalyses);
-      setDataOrigin(primaryOrigin);
-      setLastScanAt(Date.now());
-      setCountdownSec(curSettings.scanIntervalSec);
-
-      // Evaluate open signals against latest candle high/low/close
-      let updatedBrain = brainRef.current;
-      let brainChanged = false;
-      const newlyClosed: TrackedSignal[] = [];
-
-      const evaluatedSignals = signalsRef.current.map((sig) => {
-        if (!isSignalOpen(sig)) return sig;
-        const bar = freshBars[sig.symbol];
-        if (!bar) return sig;
-        const step = evaluateSignalStep(sig, bar, curSettings.risk, Date.now());
-        if (step.justActivated) {
-          pushLog('info', `سفارش ${sig.symbol} در قیمت ${formatPrice(step.signal.fillPrice)} فعال شد.`);
-        }
-        if (step.justHitTp !== null && !step.justClosed) {
-          pushLog(
-            'success',
-            `تارگت TP${step.justHitTp} ارز ${sig.symbol} خورد! ${
-              step.signal.movedToBreakeven ? 'حد ضرر به نقطه ورود منتقل شد.' : ''
-            }`
-          );
-          if (curSettings.alertsEnabled) {
-            sendAlertNotification(
-              `TP${step.justHitTp} خورد · ${sig.symbol}`,
-              `سود فعلی: ${formatUsdt(step.signal.totalPnlUsdt, true)} (${formatR(step.signal.rMultiple)})`
-            ).catch(() => {});
-          }
-        }
-        if (step.justClosed && !step.signal.learned && (step.signal.status === 'WIN' || step.signal.status === 'LOSS')) {
-          const learned = learnFromClosedSignal(updatedBrain, step.signal);
-          updatedBrain = learned.brain;
-          brainChanged = true;
-          const finished: TrackedSignal = {
-            ...step.signal,
-            learned: true,
-            lessonId: learned.lesson.id,
-          };
-          newlyClosed.push(finished);
-          return finished;
-        }
-        return step.signal;
+      const primary = await fetchCandles({
+        symbol: sym,
+        timeframe: tf,
+        mode: curSettings.dataSourceMode,
+        preferredExchange: curSettings.exchange,
+        marketType: curSettings.marketType,
+        limit: 220,
+        ignoreCooldown,
       });
 
-      if (signalsRef.current.length > 0) {
-        setSignals(evaluatedSignals);
-        signalsRef.current = evaluatedSignals;
+      if (!primary.source || primary.candles.length === 0) {
+        return {
+          symbol: sym,
+          ok: false as const,
+          errorFa: primary.errorFa ?? `قیمت زنده ${sym} دریافت نشد.`,
+        };
       }
 
-      if (brainChanged) {
-        setBrain(updatedBrain);
-        brainRef.current = updatedBrain;
-        for (const closed of newlyClosed) {
-          updateChannelRecordOnClose(closed);
-          const isWin = closed.status === 'WIN';
-          pushLog(
-            isWin ? 'success' : 'warning',
-            `بسته‌شدن ${closed.symbol} (${isWin ? 'سود' : 'ضرر'}): ${formatUsdt(closed.totalPnlUsdt, true)} (${formatR(closed.rMultiple)}) · AI درس گرفت (نسل v${updatedBrain.generation})`
-          );
-          if (curSettings.alertsEnabled) {
-            sendAlertNotification(
-              `${isWin ? 'سود (WIN)' : 'ضرر (LOSS)'} · ${closed.symbol}`,
-              `${formatUsdt(closed.totalPnlUsdt, true)} | ${formatR(closed.rMultiple)} — مغز AI آپدیت شد.`
-            ).catch(() => {});
+      const [htfRes, macroRes, fundingRate] = await Promise.all([
+        fetchCandles({
+          symbol: sym,
+          timeframe: htf,
+          mode: curSettings.dataSourceMode,
+          preferredExchange: curSettings.exchange,
+          marketType: primary.marketTypeUsed,
+          limit: 120,
+        }).catch(() => null),
+        macro !== htf
+          ? fetchCandles({
+              symbol: sym,
+              timeframe: macro,
+              mode: curSettings.dataSourceMode,
+              preferredExchange: curSettings.exchange,
+              marketType: primary.marketTypeUsed,
+              limit: 100,
+            }).catch(() => null)
+          : Promise.resolve(null),
+        primary.marketTypeUsed === 'futures' && primary.source !== 'simulated'
+          ? fetchFundingRate(sym, primary.source)
+          : Promise.resolve(undefined),
+      ]);
+
+      const htfCandles = htfRes?.candles && htfRes.candles.length >= 50 ? htfRes.candles : undefined;
+      const macroCandles =
+        macro === htf
+          ? htfCandles
+          : macroRes?.candles && macroRes.candles.length >= 50
+            ? macroRes.candles
+            : htfCandles;
+
+      const ticker = buildTickerFromCandles(
+        sym,
+        primary.candles,
+        tf,
+        primary.source,
+        primary.marketTypeUsed,
+        fundingRate
+      );
+
+      const analysis = analyzeMarket({
+        symbol: sym,
+        timeframe: tf,
+        candles: primary.candles,
+        htfCandles,
+        macroCandles,
+        source: primary.source,
+        marketTypeUsed: primary.marketTypeUsed,
+        fundingRate,
+        brain: curBrain,
+        minConfidence: curSettings.risk.minConfidence,
+        minRiskReward: curSettings.risk.minRiskReward,
+        minSignalGrade: curSettings.risk.minSignalGrade,
+      });
+
+      return {
+        symbol: sym,
+        ok: true as const,
+        source: primary.source,
+        candles: primary.candles,
+        htfCandles,
+        macroCandles,
+        ticker,
+        analysis,
+        lastBar: primary.candles[primary.candles.length - 1],
+      };
+    },
+    []
+  );
+
+  // Full Market Scan + Open Signal SL/TP Evaluation + Self-Learning + Auto-Open
+  const scanMarket = useCallback(
+    async (opts?: { forceFresh?: boolean }) => {
+      if (isScanningRef.current) return;
+      isScanningRef.current = true;
+      setIsScanning(true);
+      if (opts?.forceFresh) clearExchangeCooldowns();
+
+      try {
+        const curSettings = settingsRef.current;
+        const openSymbols = signalsRef.current.filter(isSignalOpen).map((s) => s.symbol);
+        const allSymbols = Array.from(new Set([...curSettings.watchlist, ...openSymbols]));
+
+        // Concurrency = 3 so mobile data / VPN doesn't drop TLS handshakes
+        const results = await mapWithConcurrency(allSymbols, 3, (sym) =>
+          refreshSingleSymbol(sym, Boolean(opts?.forceFresh))
+        );
+
+        const nextCandles: Record<string, Candle[]> = { ...candlesRef.current };
+        const nextTickers: Record<string, TickerInfo> = {};
+        const nextAnalyses: Record<string, AnalysisResult> = {};
+        const nextErrors: Record<string, string> = {};
+        const freshBars: Record<string, Candle> = {};
+        let primaryOrigin: DataSourceOrigin | 'offline' =
+          curSettings.dataSourceMode === 'simulated' ? 'simulated' : 'offline';
+
+        for (const r of results) {
+          if (!r) continue;
+          if (!r.ok) {
+            nextErrors[r.symbol] = r.errorFa;
+            continue;
+          }
+          if (primaryOrigin === 'offline' || r.source === curSettings.exchange) {
+            primaryOrigin = r.source;
+          }
+          nextCandles[r.symbol] = r.candles;
+          if (r.htfCandles) htfCandlesRef.current[r.symbol] = r.htfCandles;
+          if (r.macroCandles) macroCandlesRef.current[r.symbol] = r.macroCandles;
+          nextTickers[r.symbol] = r.ticker;
+          if (r.analysis) nextAnalyses[r.symbol] = r.analysis;
+          freshBars[r.symbol] = r.lastBar;
+        }
+
+        setCandlesBySymbol(nextCandles);
+        candlesRef.current = nextCandles;
+        setTickers((prev) => ({ ...prev, ...nextTickers }));
+        setAnalyses(nextAnalyses);
+        setFetchErrors(nextErrors);
+        setDataOrigin(primaryOrigin);
+        setLastScanAt(Date.now());
+        setCountdownSec(curSettings.scanIntervalSec);
+
+        // Evaluate open signals against latest real candle high/low/close
+        let updatedBrain = brainRef.current;
+        let brainChanged = false;
+        const newlyClosed: TrackedSignal[] = [];
+
+        const evaluatedSignals = signalsRef.current.map((sig) => {
+          if (!isSignalOpen(sig)) return sig;
+          const bar = freshBars[sig.symbol];
+          if (!bar) return sig;
+          const step = evaluateSignalStep(sig, bar, curSettings.risk, Date.now());
+          if (step.justActivated) {
+            pushLog('info', `سفارش ${sig.symbol} در قیمت ${formatPrice(step.signal.fillPrice)} فعال شد.`);
+          }
+          if (step.justHitTp !== null && !step.justClosed) {
+            pushLog(
+              'success',
+              `تارگت TP${step.justHitTp} ارز ${sig.symbol} خورد! ${
+                step.signal.movedToBreakeven ? 'حد ضرر به نقطه ورود منتقل شد.' : ''
+              }`
+            );
+            if (curSettings.alertsEnabled) {
+              sendAlertNotification(
+                `TP${step.justHitTp} خورد · ${sig.symbol}`,
+                `سود فعلی: ${formatUsdt(step.signal.totalPnlUsdt, true)} (${formatR(step.signal.rMultiple)})`
+              ).catch(() => {});
+            }
+          }
+          if (
+            step.justClosed &&
+            !step.signal.learned &&
+            (step.signal.status === 'WIN' || step.signal.status === 'LOSS')
+          ) {
+            const learned = learnFromClosedSignal(updatedBrain, step.signal);
+            updatedBrain = learned.brain;
+            brainChanged = true;
+            const finished: TrackedSignal = {
+              ...step.signal,
+              learned: true,
+              lessonId: learned.lesson.id,
+            };
+            newlyClosed.push(finished);
+            return finished;
+          }
+          return step.signal;
+        });
+
+        if (signalsRef.current.length > 0) {
+          setSignals(evaluatedSignals);
+          signalsRef.current = evaluatedSignals;
+        }
+
+        if (brainChanged) {
+          setBrain(updatedBrain);
+          brainRef.current = updatedBrain;
+          for (const closed of newlyClosed) {
+            updateChannelRecordOnClose(closed);
+            const isWin = closed.status === 'WIN';
+            pushLog(
+              isWin ? 'success' : 'warning',
+              `بسته‌شدن ${closed.symbol} (${isWin ? 'سود' : 'ضرر'}): ${formatUsdt(closed.totalPnlUsdt, true)} (${formatR(closed.rMultiple)}) · AI درس گرفت (نسل v${updatedBrain.generation})`
+            );
+            if (curSettings.alertsEnabled) {
+              sendAlertNotification(
+                `${isWin ? 'سود (WIN)' : 'ضرر (LOSS)'} · ${closed.symbol}`,
+                `${formatUsdt(closed.totalPnlUsdt, true)} | ${formatR(closed.rMultiple)} — مغز AI آپدیت شد.`
+              ).catch(() => {});
+            }
           }
         }
-      }
 
-      // Auto-execute new strong AI signals if enabled
-      if (curSettings.risk.autoExecuteAiSignals) {
-        const strongSetups = Object.values(nextAnalyses)
-          .filter((a) => a.side !== 'NEUTRAL' && curSettings.watchlist.includes(a.symbol))
-          .sort((a, b) => b.confidence - a.confidence);
-        for (const setup of strongSetups) {
-          const openNow = signalsRef.current.filter(isSignalOpen);
-          if (openNow.length >= curSettings.risk.maxOpenTrades) break;
-          if (openNow.some((s) => s.symbol === setup.symbol)) continue;
-          await openSignalFromAnalysis(setup, undefined, true);
+        // Auto-execute new strong AI signals:
+        // In Demo mode with paperOpenAllSignals=true, opens EVERY valid AI signal with NO cap!
+        if (curSettings.risk.autoExecuteAiSignals) {
+          const isPaper = curSettings.executionMode === 'paper';
+          const openAllDemo = isPaper && curSettings.risk.paperOpenAllSignals;
+          const strongSetups = Object.values(nextAnalyses)
+            .filter((a) => a.side !== 'NEUTRAL' && curSettings.watchlist.includes(a.symbol))
+            .sort((a, b) => b.confidence - a.confidence);
+
+          for (const setup of strongSetups) {
+            const openNow = signalsRef.current.filter(isSignalOpen);
+            if (!openAllDemo && openNow.length >= curSettings.risk.maxOpenTrades) break;
+            if (openNow.some((s) => s.symbol === setup.symbol)) continue;
+            await openSignalFromAnalysis(setup, undefined, true);
+          }
         }
-      }
 
-      // Poll Telegram & pending Android notifications
-      if (curSettings.telegram.enabled && curSettings.telegram.botToken.trim()) {
-        await pollTelegramNow();
-      }
-      if (curSettings.notificationListener.enabled) {
-        const pending = await drainPendingSignalNotifications();
-        for (const ev of pending) {
-          await processIncomingNotification(ev);
+        // Poll Telegram & pending Android notifications
+        if (curSettings.telegram.enabled && curSettings.telegram.botToken.trim()) {
+          await pollTelegramNow();
         }
+        if (curSettings.notificationListener.enabled) {
+          const pending = await drainPendingSignalNotifications();
+          for (const ev of pending) {
+            await processIncomingNotification(ev);
+          }
+        }
+
+        // Update Android persistent notification status
+        if (curSettings.keepAliveEnabled) {
+          const openCount = signalsRef.current.filter(isSignalOpen).length;
+          const srcName = primaryOrigin === 'offline' ? 'آفلاین' : PROVIDER_LABEL[primaryOrigin];
+          updateKeepAlive(
+            'Fort AI فعال است',
+            `${srcName} · ${curSettings.watchlist.length} ارز · ${openCount} باز · AI v${updatedBrain.generation}`
+          ).catch(() => {});
+        }
+      } finally {
+        isScanningRef.current = false;
+        setIsScanning(false);
+      }
+    },
+    [
+      openSignalFromAnalysis,
+      pollTelegramNow,
+      processIncomingNotification,
+      pushLog,
+      refreshSingleSymbol,
+      updateChannelRecordOnClose,
+    ]
+  );
+
+  // Add a new coin with instant live exchange validation & exact price
+  const handleAddCoinVerified = useCallback(
+    async (rawInput: string): Promise<AddCoinOutcome> => {
+      const normalized = normalizeUserSymbolInput(rawInput);
+      if (!normalized || normalized.length < 5) {
+        return { ok: false, messageFa: 'نام ارز نامعتبر است (مثلاً PEPE یا AVAXUSDT وارد کنید).' };
+      }
+      if (settingsRef.current.watchlist.includes(normalized)) {
+        return { ok: false, messageFa: `${normalized} از قبل در لیست شما وجود دارد.` };
       }
 
-      // Update Android persistent notification status
-      if (curSettings.keepAliveEnabled) {
-        const openCount = signalsRef.current.filter(isSignalOpen).length;
-        updateKeepAlive(
-          'Fort AI فعال است',
-          `پایش ${curSettings.watchlist.length} ارز · ${openCount} معامله باز · AI v${updatedBrain.generation}`
-        ).catch(() => {});
+      const cur = settingsRef.current;
+      const lookup = await validateAndLookupSymbol({
+        rawInput: normalized,
+        mode: cur.dataSourceMode,
+        preferredExchange: cur.exchange,
+        marketType: cur.marketType,
+      });
+
+      if (!lookup.ok) {
+        return { ok: false, messageFa: lookup.reasonFa };
       }
-    } finally {
-      isScanningRef.current = false;
-      setIsScanning(false);
-    }
-  }, [
-    openSignalFromAnalysis,
-    pollTelegramNow,
-    processIncomingNotification,
-    pushLog,
-    updateChannelRecordOnClose,
-  ]);
+
+      // Immediately store verified ticker so UI reflects real price right away
+      setTickers((prev) => ({
+        ...prev,
+        [lookup.symbol]: {
+          symbol: lookup.symbol,
+          price: lookup.price,
+          change24hPct: lookup.change24hPct,
+          high24h: lookup.price,
+          low24h: lookup.price,
+          volume24h: 0,
+          source: lookup.source,
+          marketTypeUsed: lookup.marketTypeUsed,
+          updatedAt: Date.now(),
+        },
+      }));
+      setFetchErrors((prev) => {
+        const copy = { ...prev };
+        delete copy[lookup.symbol];
+        return copy;
+      });
+
+      setSettings((prev) => {
+        if (prev.watchlist.includes(lookup.symbol)) return prev;
+        const next = { ...prev, watchlist: [...prev.watchlist, lookup.symbol] };
+        settingsRef.current = next;
+        return next;
+      });
+
+      const mtLabel = lookup.marketTypeUsed === 'futures' ? 'فیوچرز' : 'اسپات';
+      const msg = `${lookup.symbol} اضافه شد · $${formatPrice(lookup.price)} (${PROVIDER_LABEL[lookup.source]} ${mtLabel})`;
+      pushLog('success', msg);
+      showToast(msg, 'success');
+
+      // Immediately fetch full 3-timeframe analysis for the new coin
+      refreshSingleSymbol(lookup.symbol, true)
+        .then(async (r) => {
+          if (!r.ok) return;
+          setCandlesBySymbol((prev) => ({ ...prev, [r.symbol]: r.candles }));
+          candlesRef.current[r.symbol] = r.candles;
+          setTickers((prev) => ({ ...prev, [r.symbol]: r.ticker }));
+          if (r.analysis) {
+            const analysis = r.analysis;
+            setAnalyses((prev) => ({ ...prev, [r.symbol]: analysis }));
+            // Auto-open in demo/live if autoExecuteAiSignals is on and setup is valid
+            if (analysis.side !== 'NEUTRAL' && settingsRef.current.risk.autoExecuteAiSignals) {
+              await openSignalFromAnalysis(analysis, undefined, true);
+            }
+          }
+        })
+        .catch(() => {});
+
+      return { ok: true, symbol: lookup.symbol, messageFa: msg };
+    },
+    [openSignalFromAnalysis, pushLog, refreshSingleSymbol, showToast]
+  );
 
   // Hydrate persisted state once
   useEffect(() => {
@@ -726,7 +944,14 @@ export function App() {
         setSelectedSymbol(data.settings.watchlist[0]);
       }
       setHydrated(true);
-      pushLog('info', `Fort AI آماده شد · مدل خودآموز نسل v${data.brain.generation}`);
+      pushLog(
+        'info',
+        `Fort AI v1.1 آماده شد · موتور ۱۲ فکتوره (نسل v${data.brain.generation})${
+          data.settings.executionMode === 'paper' && data.settings.risk.autoExecuteAiSignals
+            ? ' · ترید خودکار دمو روشن است'
+            : ''
+        }`
+      );
     });
     return () => {
       active = false;
@@ -756,6 +981,27 @@ export function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [hydrated, settings.autoScanEnabled, scanMarket]);
+
+  // Fast 12-second active-coin price refresh when viewing the Analyzer tab
+  useEffect(() => {
+    if (!hydrated || activeTab !== 'analyzer') return;
+    const timer = window.setInterval(() => {
+      if (isScanningRef.current) return;
+      refreshSingleSymbol(selectedSymbol, false)
+        .then((r) => {
+          if (!r.ok) return;
+          setCandlesBySymbol((prev) => ({ ...prev, [r.symbol]: r.candles }));
+          candlesRef.current[r.symbol] = r.candles;
+          setTickers((prev) => ({ ...prev, [r.symbol]: r.ticker }));
+          if (r.analysis) {
+            const analysis = r.analysis;
+            setAnalyses((prev) => ({ ...prev, [r.symbol]: analysis }));
+          }
+        })
+        .catch(() => {});
+    }, 12_000);
+    return () => window.clearInterval(timer);
+  }, [hydrated, activeTab, selectedSymbol, refreshSingleSymbol]);
 
   // Native Android KeepAlive & Wake Lock
   useEffect(() => {
@@ -796,7 +1042,7 @@ export function App() {
       setIsOnline(true);
       clearExchangeCooldowns();
       pushLog('info', 'اتصال اینترنت برقرار شد؛ در حال همگام‌سازی بازار...');
-      scanMarket().catch(() => {});
+      scanMarket({ forceFresh: true }).catch(() => {});
     };
     const onOffline = () => {
       setIsOnline(false);
@@ -845,34 +1091,55 @@ export function App() {
         const curSettings = settingsRef.current;
         const tf = curSettings.timeframe;
         const htf = getHigherTimeframe(tf);
+        const macro = getMacroTimeframe(tf);
         const targetSyms = curSettings.watchlist.slice(0, 6);
         const btCandles: Record<string, Candle[]> = {};
         const btHtf: Record<string, Candle[]> = {};
+        const btMacro: Record<string, Candle[]> = {};
 
-        await Promise.all(
-          targetSyms.map(async (sym) => {
-            const c = await fetchCandles({
-              symbol: sym,
-              timeframe: tf,
-              mode: curSettings.dataSourceMode,
-              limit: 260,
-            });
+        await mapWithConcurrency(targetSyms, 3, async (sym) => {
+          const c = await fetchCandles({
+            symbol: sym,
+            timeframe: tf,
+            mode: curSettings.dataSourceMode,
+            preferredExchange: curSettings.exchange,
+            marketType: curSettings.marketType,
+            limit: 260,
+          });
+          if (c.candles.length >= 90) {
             btCandles[sym] = c.candles;
-            if (htf !== tf) {
-              const h = await fetchCandles({
+            const h = await fetchCandles({
+              symbol: sym,
+              timeframe: htf,
+              mode: curSettings.dataSourceMode,
+              preferredExchange: curSettings.exchange,
+              marketType: c.marketTypeUsed,
+              limit: 160,
+            }).catch(() => null);
+            if (h?.candles.length) btHtf[sym] = h.candles;
+            if (macro !== htf) {
+              const m = await fetchCandles({
                 symbol: sym,
-                timeframe: htf,
+                timeframe: macro,
                 mode: curSettings.dataSourceMode,
-                limit: 160,
-              });
-              btHtf[sym] = h.candles;
+                preferredExchange: curSettings.exchange,
+                marketType: c.marketTypeUsed,
+                limit: 120,
+              }).catch(() => null);
+              if (m?.candles.length) btMacro[sym] = m.candles;
             }
-          })
-        );
+          }
+        });
+
+        if (Object.keys(btCandles).length === 0) {
+          showToast('داده کندل برای بک‌تست در دسترس نبود (اتصال را بررسی کنید یا حالت شبیه‌سازی را بزنید).', 'error');
+          return;
+        }
 
         const { report, trainedBrain } = runWalkForwardBacktest({
           candlesBySymbol: btCandles,
           htfCandlesBySymbol: btHtf,
+          macroCandlesBySymbol: btMacro,
           timeframe: tf,
           initialBrain: brainRef.current,
           risk: curSettings.risk,
@@ -919,7 +1186,15 @@ export function App() {
   );
 
   const openCount = signals.filter(isSignalOpen).length;
-  const originBadge = SOURCE_BADGE[dataOrigin];
+  const originBadge =
+    dataOrigin === 'offline'
+      ? { label: 'بدون اتصال صرافی', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' }
+      : dataOrigin === 'simulated'
+        ? { label: 'شبیه‌سازی (تست)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+        : {
+            label: `زنده · ${PROVIDER_LABEL[dataOrigin]}`,
+            cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+          };
 
   const navItems: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
     { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
@@ -946,12 +1221,12 @@ export function App() {
                       : 'bg-rose-500/20 text-rose-300'
                   }`}
                 >
-                  {settings.executionMode === 'paper' ? 'دمو' : 'زنده API'}
+                  {settings.executionMode === 'paper' ? 'دمو خودکار' : 'زنده API'}
                 </span>
               </div>
               <div className="flex items-center gap-1 text-[9px] text-slate-400">
                 <Shield className="h-2.5 w-2.5 text-teal-400" />
-                <span>تحلیلگر خودآموز کریپتو</span>
+                <span>تحلیلگر ۱۲ فکتوره خودآموز</span>
               </div>
             </div>
           </div>
@@ -986,22 +1261,34 @@ export function App() {
         </div>
       </header>
 
-      {/* Transparent Simulated Data Notice when offline/blocked */}
-      {dataOrigin === 'simulated' && settings.dataSourceMode !== 'simulated' && (
+      {/* Honest Offline Banner — NEVER fakes exchange prices silently */}
+      {hydrated && !isScanning && dataOrigin === 'offline' && settings.dataSourceMode !== 'simulated' && lastScanAt !== null && (
         <div className="mx-auto max-w-xl px-3.5 pt-2.5">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-200">
-            <span>
-              دسترسی مستقیم به سرور صرافی‌ها در این مرورگر برقرار نشد؛ کندل‌ها به صورت <strong>شبیه‌سازی (Demo)</strong> نمایش داده می‌شوند. روی گوشی اندروید (APK) قیمت زنده دریافت می‌شود.
-            </span>
-            <button
-              onClick={() => {
-                clearExchangeCooldowns();
-                scanMarket().catch(() => {});
-              }}
-              className="shrink-0 rounded-lg bg-amber-400/20 px-2 py-1 font-bold text-amber-100"
-            >
-              تلاش مجدد
-            </button>
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[10px] text-rose-100">
+            <div>
+              قیمت زنده از صرافی‌ها (Toobit، Bybit، Binance، OKX، KuCoin، MEXC) دریافت نشد. برای جلوگیری از نمایش قیمت اشتباه، دیتای ساختگی نمایش داده نمی‌شود.
+            </div>
+            <div className="mt-2 flex gap-2">
+              <button
+                onClick={() => scanMarket({ forceFresh: true }).catch(() => {})}
+                className="rounded-lg bg-rose-500 px-2.5 py-1 font-bold text-white"
+              >
+                تلاش مجدد
+              </button>
+              <button
+                onClick={() => {
+                  setSettings((prev) => {
+                    const next = { ...prev, dataSourceMode: 'simulated' as const };
+                    settingsRef.current = next;
+                    return next;
+                  });
+                  setTimeout(() => scanMarket({ forceFresh: true }).catch(() => {}), 30);
+                }}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-bold text-amber-200"
+              >
+                فعال‌سازی حالت تست آفلاین (شبیه‌سازی)
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1013,16 +1300,17 @@ export function App() {
             settings={settings}
             brain={brain}
             equityUsdt={equityUsdt}
-            realizedPnlUsdt={realizedPnlUsdt}
             unrealizedPnlUsdt={unrealizedPnlUsdt}
+            realizedPnlUsdt={realizedPnlUsdt}
             tickers={tickers}
             analyses={analyses}
+            fetchErrors={fetchErrors}
             signals={signals}
             logs={logs}
             isScanning={isScanning}
             countdownSec={countdownSec}
             lastScanAt={lastScanAt}
-            onScanNow={() => scanMarket().catch(() => {})}
+            onScanNow={() => scanMarket({ forceFresh: true }).catch(() => {})}
             onToggleAutoScan={() =>
               setSettings((prev) => ({ ...prev, autoScanEnabled: !prev.autoScanEnabled }))
             }
@@ -1031,6 +1319,7 @@ export function App() {
               setActiveTab('analyzer');
             }}
             onOpenSignal={(a) => openSignalFromAnalysis(a).catch(() => {})}
+            onAddCoinVerified={handleAddCoinVerified}
             onNavigate={setActiveTab}
           />
         )}
@@ -1043,12 +1332,13 @@ export function App() {
             candles={candlesBySymbol[selectedSymbol] ?? []}
             ticker={tickers[selectedSymbol]}
             analysis={analyses[selectedSymbol] ?? null}
+            priceError={fetchErrors[selectedSymbol]}
             settings={settings}
             isScanning={isScanning}
             hasOpenPosition={signals.some((s) => isSignalOpen(s) && s.symbol === selectedSymbol)}
             onChangeSymbol={setSelectedSymbol}
             onChangeTimeframe={handleChangeTimeframe}
-            onRefresh={() => scanMarket().catch(() => {})}
+            onRefresh={() => scanMarket({ forceFresh: true }).catch(() => {})}
             onOpenTrade={(a, side) => openSignalFromAnalysis(a, side).catch(() => {})}
           />
         )}
@@ -1057,6 +1347,7 @@ export function App() {
           <SignalsTab
             signals={signals}
             lessonsById={lessonsById}
+            paperAutoAll={settings.executionMode === 'paper' && settings.risk.autoExecuteAiSignals && settings.risk.paperOpenAllSignals}
             onCloseSignal={handleCloseSignal}
             onClearHistory={() => {
               setSignals((prev) => prev.filter(isSignalOpen));
@@ -1112,7 +1403,8 @@ export function App() {
           <SettingsTab
             settings={settings}
             onUpdateSettings={setSettings}
-            onForceRescan={() => setTimeout(() => scanMarket().catch(() => {}), 50)}
+            onAddCoinVerified={handleAddCoinVerified}
+            onForceRescan={() => setTimeout(() => scanMarket({ forceFresh: true }).catch(() => {}), 50)}
           />
         )}
       </main>

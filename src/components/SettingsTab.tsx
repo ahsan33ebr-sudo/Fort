@@ -1,124 +1,165 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  Database,
+  CheckCircle2,
+  Coins,
   KeyRound,
+  Loader2,
   Plus,
   Shield,
   Smartphone,
+  Wifi,
   X,
 } from 'lucide-react';
-import type { AppSettings, DataSourceMode, ExchangeId, MarketType } from '../types/trading';
-import { testExchangeConnection } from '../services/exchanges';
-import { clearExchangeCooldowns } from '../services/marketData';
+import {
+  PROVIDER_LABEL,
+  type AppSettings,
+  type ExchangeId,
+  type MarketProviderId,
+  type SignalGrade,
+} from '../types/trading';
+import type { AddCoinOutcome } from '../App';
 
 interface SettingsTabProps {
   settings: AppSettings;
   onUpdateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
+  onAddCoinVerified: (rawInput: string) => Promise<AddCoinOutcome>;
   onForceRescan: () => void;
 }
 
-const EXCHANGES: Array<{ id: ExchangeId; label: string; note: string }> = [
-  { id: 'toobit', label: 'Toobit', note: 'اسپات و فیوچرز v2 (BTC-SWAP-USDT)' },
-  { id: 'binance', label: 'Binance', note: 'اسپات و فیوچرز USDT-M + Testnet' },
-  { id: 'bybit', label: 'Bybit', note: 'حساب Unified v5 + Testnet' },
+const EXCHANGES: Array<{ id: ExchangeId; name: string; note: string }> = [
+  { id: 'toobit', name: 'Toobit', note: 'اسپات و فیوچرز (api.toobit.com)' },
+  { id: 'binance', name: 'Binance', note: 'اسپات و فیوچرز + تست‌نت' },
+  { id: 'bybit', name: 'Bybit', note: 'V5 Unified (اسپات/لینیر) + تست‌نت' },
 ];
 
-export function SettingsTab({ settings, onUpdateSettings, onForceRescan }: SettingsTabProps) {
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+const DATA_MODES: Array<{ id: 'auto' | MarketProviderId | 'simulated'; label: string }> = [
+  { id: 'auto', label: 'خودکار (صرافی منتخب + ۶ کمکی)' },
+  { id: 'toobit', label: PROVIDER_LABEL.toobit },
+  { id: 'bybit', label: PROVIDER_LABEL.bybit },
+  { id: 'binance', label: PROVIDER_LABEL.binance },
+  { id: 'okx', label: PROVIDER_LABEL.okx },
+  { id: 'kucoin', label: PROVIDER_LABEL.kucoin },
+  { id: 'mexc', label: PROVIDER_LABEL.mexc },
+  { id: 'simulated', label: 'شبیه‌سازی آفلاین (تست)' },
+];
+
+const GRADE_OPTIONS: Array<{ id: Exclude<SignalGrade, 'C'>; label: string; desc: string }> = [
+  { id: 'A+', label: 'فقط A+', desc: 'فوق‌العاده سخت‌گیرانه' },
+  { id: 'A', label: 'A و A+', desc: 'پیشنهادی (متعادل و دقیق)' },
+  { id: 'B', label: 'B به بالا', desc: 'تعداد سیگنال بیشتر' },
+];
+
+export function SettingsTab({
+  settings,
+  onUpdateSettings,
+  onAddCoinVerified,
+  onForceRescan,
+}: SettingsTabProps) {
   const [newCoin, setNewCoin] = useState('');
+  const [addingCoin, setAddingCoin] = useState(false);
+  const [addFeedback, setAddFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [confirmLive, setConfirmLive] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
 
-  const activeCreds = settings.credentials[settings.exchange];
+  const activeCred = settings.credentials[settings.exchange];
 
-  const handleTest = async () => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const res = await testExchangeConnection(settings.exchange, settings.marketType, activeCreds);
-      setTestResult({ ok: res.ok, msg: res.messageFa });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleAddCoin = () => {
-    const clean = newCoin.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (clean.length < 2) return;
-    const sym = clean.endsWith('USDT') ? clean : `${clean}USDT`;
-    if (!settings.watchlist.includes(sym)) {
-      onUpdateSettings((prev) => ({ ...prev, watchlist: [...prev.watchlist, sym] }));
-    }
-    setNewCoin('');
-  };
-
-  const handleRemoveCoin = (sym: string) => {
-    if (settings.watchlist.length <= 1) return;
+  const updateCred = (patch: Partial<typeof activeCred>) => {
     onUpdateSettings((prev) => ({
       ...prev,
-      watchlist: prev.watchlist.filter((s) => s !== sym),
+      credentials: {
+        ...prev.credentials,
+        [prev.exchange]: { ...prev.credentials[prev.exchange], ...patch },
+      },
+    }));
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 1800);
+  };
+
+  const addCoin = async () => {
+    if (!newCoin.trim() || addingCoin) return;
+    setAddingCoin(true);
+    setAddFeedback(null);
+    try {
+      const res = await onAddCoinVerified(newCoin);
+      setAddFeedback({ ok: res.ok, msg: res.messageFa });
+      if (res.ok) setNewCoin('');
+    } finally {
+      setAddingCoin(false);
+    }
+  };
+
+  const removeCoin = (sym: string) => {
+    onUpdateSettings((prev) => ({
+      ...prev,
+      watchlist: prev.watchlist.length > 1 ? prev.watchlist.filter((s) => s !== sym) : prev.watchlist,
     }));
   };
 
   return (
     <div className="space-y-4">
-      {/* Execution Mode */}
+      {/* Execution Mode: Paper vs Live */}
       <section className="glass-card rounded-2xl p-4">
-        <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-          <KeyRound className="h-4 w-4 text-teal-400" />
-          حالت اجرا و اتصال به صرافی
-        </h2>
-
+        <div className="flex items-center gap-2">
+          <Shield className="h-4 w-4 text-teal-400" />
+          <h1 className="text-xs font-extrabold text-white">حالت اجرای معاملات</h1>
+        </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
             onClick={() => {
-              setConfirmLive(false);
               onUpdateSettings((prev) => ({ ...prev, executionMode: 'paper' }));
+              setConfirmLive(false);
             }}
             className={`rounded-xl border p-3 text-right transition ${
               settings.executionMode === 'paper'
-                ? 'border-teal-400 bg-teal-500/15 text-white'
-                : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                ? 'border-teal-400 bg-teal-500/15'
+                : 'border-slate-800 bg-slate-900/70'
             }`}
           >
-            <div className="text-xs font-extrabold">شبیه‌سازی (Paper)</div>
-            <div className="mt-0.5 text-[10px] text-slate-400">بدون ریسک مالی · پیشنهادی</div>
+            <div className="text-xs font-bold text-white">دمو / آزمایشی (Paper)</div>
+            <div className="mt-0.5 text-[10px] text-slate-300">
+              بدون ریسک مالی؛ قیمت زنده صرافی + پایش و یادگیری خودکار AI
+            </div>
           </button>
           <button
             onClick={() => {
-              if (settings.executionMode === 'live') return;
-              setConfirmLive(true);
+              if (settings.executionMode !== 'live') setConfirmLive(true);
             }}
             className={`rounded-xl border p-3 text-right transition ${
               settings.executionMode === 'live'
-                ? 'border-rose-400 bg-rose-500/15 text-white'
-                : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                ? 'border-rose-400 bg-rose-500/15'
+                : 'border-slate-800 bg-slate-900/70'
             }`}
           >
-            <div className="text-xs font-extrabold">ترید واقعی (Live API)</div>
-            <div className="mt-0.5 text-[10px] text-slate-400">ارسال سفارش به صرافی</div>
+            <div className="text-xs font-bold text-white">معامله واقعی (API)</div>
+            <div className="mt-0.5 text-[10px] text-slate-300">
+              ارسال سفارش واقعی به {settings.exchange.toUpperCase()} با SL/TP
+            </div>
           </button>
         </div>
 
         {confirmLive && settings.executionMode !== 'live' && (
           <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-[11px] text-rose-100">
-            <div className="flex items-center gap-1.5 font-bold">
-              <AlertTriangle className="h-4 w-4 text-rose-400" />
-              تأیید فعال‌سازی ترید واقعی
-            </div>
-            <p className="mt-1 leading-relaxed text-rose-200/90">
-              در این حالت معاملات واقعی با سرمایه حساب صرافی شما باز می‌شوند. مطمئن شوید مجوز <strong>Withdraw (برداشت)</strong> روی کلید API غیرفعال است و مدیریت ریسک را با سرمایه کم تنظیم کرده‌اید.
+            <p className="font-bold">هشدار قبل از فعال‌سازی ترید واقعی:</p>
+            <p className="mt-1 leading-relaxed">
+              سفارش‌ها با پول واقعی روی صرافی ثبت می‌شوند. برای ایمنی شما، هنگام ورود به حالت واقعی گزینه «باز کردن خودکار» موقتاً خاموش می‌شود تا خودتان دستی آن را فعال کنید. مطمئن شوید دسترسی <strong>Withdraw</strong> در API Key غیرفعال است.
             </p>
-            <div className="mt-2.5 flex gap-2">
+            <div className="mt-2 flex gap-2">
               <button
                 onClick={() => {
-                  onUpdateSettings((prev) => ({ ...prev, executionMode: 'live' }));
+                  onUpdateSettings((prev) => ({
+                    ...prev,
+                    executionMode: 'live',
+                    risk: {
+                      ...prev.risk,
+                      autoExecuteAiSignals: false,
+                      autoExecuteChannelSignals: false,
+                    },
+                  }));
                   setConfirmLive(false);
                 }}
                 className="rounded-lg bg-rose-500 px-3 py-1.5 text-[11px] font-bold text-white"
               >
-                متوجه شدم، فعال کن
+                می‌پذیرم و فعال شود
               </button>
               <button
                 onClick={() => setConfirmLive(false)}
@@ -130,200 +171,207 @@ export function SettingsTab({ settings, onUpdateSettings, onForceRescan }: Setti
           </div>
         )}
 
-        {/* Exchange Picker */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5">
-          {EXCHANGES.map((ex) => (
-            <button
-              key={ex.id}
-              onClick={() => {
-                setTestResult(null);
-                onUpdateSettings((prev) => ({ ...prev, exchange: ex.id }));
-              }}
-              className={`rounded-xl py-2 text-xs font-bold transition ${
-                settings.exchange === ex.id
-                  ? 'bg-sky-400 text-slate-950'
-                  : 'bg-slate-900 text-slate-300'
-              }`}
-            >
-              {ex.label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-1 text-[10px] text-slate-400">
-          {EXCHANGES.find((e) => e.id === settings.exchange)?.note}
-        </div>
-
-        {/* Market type + testnet */}
-        <div className="mt-3 flex items-center gap-2">
-          {(['futures', 'spot'] as MarketType[]).map((mt) => (
-            <button
-              key={mt}
-              onClick={() => onUpdateSettings((prev) => ({ ...prev, marketType: mt }))}
-              className={`flex-1 rounded-xl py-1.5 text-[11px] font-bold ${
-                settings.marketType === mt ? 'bg-slate-700 text-teal-300' : 'bg-slate-900 text-slate-400'
-              }`}
-            >
-              {mt === 'futures' ? 'فیوچرز (LONG/SHORT)' : 'اسپات (فقط خرید)'}
-            </button>
-          ))}
-          {settings.exchange !== 'toobit' && (
-            <button
-              onClick={() =>
-                onUpdateSettings((prev) => ({
-                  ...prev,
-                  credentials: {
-                    ...prev.credentials,
-                    [prev.exchange]: {
-                      ...prev.credentials[prev.exchange],
-                      testnet: !prev.credentials[prev.exchange].testnet,
-                    },
-                  },
-                }))
-              }
-              className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${
-                activeCreds.testnet ? 'bg-amber-400/20 text-amber-300' : 'bg-slate-900 text-slate-400'
-              }`}
-            >
-              Testnet {activeCreds.testnet ? '✓' : ''}
-            </button>
-          )}
-        </div>
-
-        {/* API Keys */}
-        <div className="mt-3 space-y-2">
-          <input
-            type="text"
-            dir="ltr"
-            value={activeCreds.apiKey}
-            onChange={(e) =>
-              onUpdateSettings((prev) => ({
-                ...prev,
-                credentials: {
-                  ...prev.credentials,
-                  [prev.exchange]: { ...prev.credentials[prev.exchange], apiKey: e.target.value },
-                },
-              }))
-            }
-            placeholder={`${settings.exchange.toUpperCase()} API Key`}
-            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
-          />
-          <input
-            type="password"
-            dir="ltr"
-            value={activeCreds.apiSecret}
-            onChange={(e) =>
-              onUpdateSettings((prev) => ({
-                ...prev,
-                credentials: {
-                  ...prev.credentials,
-                  [prev.exchange]: { ...prev.credentials[prev.exchange], apiSecret: e.target.value },
-                },
-              }))
-            }
-            placeholder={`${settings.exchange.toUpperCase()} API Secret`}
-            className="w-full rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-teal-400 focus:outline-none"
-          />
-          <button
-            onClick={handleTest}
-            disabled={testing}
-            className="w-full rounded-xl border border-teal-500/40 bg-teal-500/15 py-2 text-xs font-bold text-teal-200 disabled:opacity-60"
-          >
-            {testing ? 'در حال بررسی اتصال...' : `تست اتصال و موجودی ${settings.exchange.toUpperCase()}`}
-          </button>
-          {testResult && (
-            <div
-              className={`rounded-xl p-2 text-[11px] ${
-                testResult.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200'
-              }`}
-            >
-              {testResult.msg}
-            </div>
-          )}
-          <div className="text-[10px] text-slate-500">
-            کلیدها فقط روی حافظه محلی گوشی شما ذخیره می‌شوند و به هیچ سرور واسطه‌ای ارسال نمی‌گردند.
-          </div>
-        </div>
-      </section>
-
-      {/* Risk Management */}
-      <section className="glass-card rounded-2xl p-4">
-        <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-          <Shield className="h-4 w-4 text-emerald-400" />
-          مدیریت ریسک و قوانین ترید خودکار
-        </h2>
-
-        <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">موجودی اولیه دمو ($)</span>
+        {settings.executionMode === 'paper' && (
+          <div className="mt-3">
+            <label className="text-[10px] text-slate-400">موجودی اولیه حساب دمو (USDT)</label>
             <input
               type="number"
               dir="ltr"
-              min={50}
+              min={100}
               step={100}
               value={settings.paperInitialBalance}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  paperInitialBalance: Math.max(50, Number(e.target.value) || 1000),
+                  paperInitialBalance: Math.max(100, Number(e.target.value) || 1000),
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-white"
             />
-          </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">ریسک هر معامله (%)</span>
+          </div>
+        )}
+      </section>
+
+      {/* Exchange & API Keys */}
+      <section className="glass-card rounded-2xl p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-amber-400" />
+            <h2 className="text-xs font-bold text-slate-200">اتصال صرافی و کلید API</h2>
+          </div>
+          {savedToast && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" />
+              ذخیره شد
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          {EXCHANGES.map((ex) => (
+            <button
+              key={ex.id}
+              onClick={() => {
+                onUpdateSettings((prev) => ({ ...prev, exchange: ex.id }));
+                onForceRescan();
+              }}
+              className={`rounded-xl border px-2 py-2 text-center text-xs font-bold transition ${
+                settings.exchange === ex.id
+                  ? 'border-teal-400 bg-teal-500/15 text-teal-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-400'
+              }`}
+            >
+              {ex.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          {(['futures', 'spot'] as const).map((mt) => (
+            <button
+              key={mt}
+              onClick={() => {
+                onUpdateSettings((prev) => ({ ...prev, marketType: mt }));
+                onForceRescan();
+              }}
+              className={`rounded-lg py-1.5 text-[11px] font-bold ${
+                settings.marketType === mt
+                  ? 'bg-slate-700 text-white'
+                  : 'bg-slate-900 text-slate-400'
+              }`}
+            >
+              {mt === 'futures' ? 'فیوچرز (اهرم + لانگ/شورت)' : 'اسپات (فقط خرید)'}
+            </button>
+          ))}
+        </div>
+
+        <p className="mt-1.5 text-[10px] text-slate-400">
+          در حالت دریافت قیمت «خودکار»، ابتدا مستقیم از <strong>{settings.exchange.toUpperCase()}</strong> ({settings.marketType === 'futures' ? 'فیوچرز' : 'اسپات'}) قیمت گرفته می‌شود تا قیمت دقیقاً با صرافی شما یکسان باشد.
+        </p>
+
+        <div className="mt-3 space-y-2">
+          <div>
+            <label className="text-[10px] text-slate-400">API Key ({settings.exchange.toUpperCase()})</label>
+            <input
+              type="text"
+              dir="ltr"
+              value={activeCred.apiKey}
+              onChange={(e) => updateCred({ apiKey: e.target.value })}
+              placeholder="کلید API بدون دسترسی برداشت..."
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] text-slate-400">API Secret</label>
+            <input
+              type="password"
+              dir="ltr"
+              value={activeCred.apiSecret}
+              onChange={(e) => updateCred({ apiSecret: e.target.value })}
+              placeholder="کلید محرمانه (فقط روی گوشی شما ذخیره می‌شود)"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-white"
+            />
+          </div>
+          {settings.exchange !== 'toobit' && (
+            <label className="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
+              <span className="text-slate-200">استفاده از سرور آزمایشی (Testnet)</span>
+              <input
+                type="checkbox"
+                checked={activeCred.testnet}
+                onChange={(e) => updateCred({ testnet: e.target.checked })}
+                className="h-4 w-4 accent-teal-400"
+              />
+            </label>
+          )}
+        </div>
+      </section>
+
+      {/* Auto-Trade, Signal Grade & Risk Management */}
+      <section className="glass-card rounded-2xl p-4">
+        <h2 className="text-xs font-bold text-slate-200">مدیریت ریسک و کیفیت سیگنال‌ها</h2>
+
+        {/* Signal Grade Filter */}
+        <div className="mt-3">
+          <div className="mb-1.5 text-[10px] text-slate-400">حداقل درجه کیفیت (Grade) برای صدور سیگنال</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {GRADE_OPTIONS.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => {
+                  onUpdateSettings((prev) => ({
+                    ...prev,
+                    risk: { ...prev.risk, minSignalGrade: g.id },
+                  }));
+                  onForceRescan();
+                }}
+                className={`rounded-xl border p-2 text-center transition ${
+                  settings.risk.minSignalGrade === g.id
+                    ? 'border-teal-400 bg-teal-500/15 text-teal-100'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                <div className="ltr-num text-xs font-black">{g.label}</div>
+                <div className="mt-0.5 text-[9px]">{g.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2.5 text-[11px]">
+          <label className="block">
+            <span className="text-[10px] text-slate-400">ریسک هر معامله (% سرمایه)</span>
             <input
               type="number"
               dir="ltr"
-              min={0.25}
+              min={0.2}
               max={10}
-              step={0.25}
+              step={0.1}
               value={settings.risk.riskPerTradePct}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, riskPerTradePct: Math.max(0.25, Math.min(10, Number(e.target.value) || 1)) },
+                  risk: { ...prev.risk, riskPerTradePct: Number(e.target.value) || 1 },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">اهرم پیش‌فرض (1x-20x)</span>
+          <label className="block">
+            <span className="text-[10px] text-slate-400">اهرم پیش‌فرض (Leverage)</span>
             <input
               type="number"
               dir="ltr"
               min={1}
-              max={20}
+              max={50}
               value={settings.risk.leverage}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, leverage: Math.max(1, Math.min(20, Number(e.target.value) || 1)) },
+                  risk: { ...prev.risk, leverage: Math.min(50, Math.max(1, Number(e.target.value) || 3)) },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">حداکثر معامله همزمان</span>
+          <label className="block">
+            <span className="text-[10px] text-slate-400">حداکثر معامله همزمان (در حالت واقعی)</span>
             <input
               type="number"
               dir="ltr"
               min={1}
-              max={10}
+              max={15}
               value={settings.risk.maxOpenTrades}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, maxOpenTrades: Math.max(1, Math.min(10, Number(e.target.value) || 3)) },
+                  risk: { ...prev.risk, maxOpenTrades: Math.max(1, Number(e.target.value) || 3) },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">سقف ضرر روزانه (توقف %)</span>
+          <label className="block">
+            <span className="text-[10px] text-slate-400">حداکثر ضرر روزانه % (حالت واقعی)</span>
             <input
               type="number"
               dir="ltr"
@@ -333,31 +381,31 @@ export function SettingsTab({ settings, onUpdateSettings, onForceRescan }: Setti
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, maxDailyLossPct: Math.max(1, Math.min(25, Number(e.target.value) || 5)) },
+                  risk: { ...prev.risk, maxDailyLossPct: Math.max(1, Number(e.target.value) || 4) },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
+          <label className="block">
             <span className="text-[10px] text-slate-400">حداقل اطمینان AI (%)</span>
             <input
               type="number"
               dir="ltr"
-              min={50}
-              max={85}
+              min={45}
+              max={90}
               value={settings.risk.minConfidence}
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, minConfidence: Math.max(50, Math.min(85, Number(e.target.value) || 60)) },
+                  risk: { ...prev.risk, minConfidence: Math.min(90, Math.max(45, Number(e.target.value) || 62)) },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">حداقل نسبت R:R</span>
+          <label className="block">
+            <span className="text-[10px] text-slate-400">حداقل نسبت ریسک به ریوارد</span>
             <input
               type="number"
               dir="ltr"
@@ -368,213 +416,215 @@ export function SettingsTab({ settings, onUpdateSettings, onForceRescan }: Setti
               onChange={(e) =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  risk: { ...prev.risk, minRiskReward: Math.max(1, Math.min(5, Number(e.target.value) || 1.5)) },
+                  risk: { ...prev.risk, minRiskReward: Number(e.target.value) || 1.6 },
                 }))
               }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
-            />
-          </label>
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">حداقل امتیاز سیگنال کانال</span>
-            <input
-              type="number"
-              dir="ltr"
-              min={40}
-              max={90}
-              value={settings.risk.minChannelAiScore}
-              onChange={(e) =>
-                onUpdateSettings((prev) => ({
-                  ...prev,
-                  risk: { ...prev.risk, minChannelAiScore: Math.max(40, Math.min(90, Number(e.target.value) || 66)) },
-                }))
-              }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1 text-xs font-bold text-white"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-1.5 text-white"
             />
           </label>
         </div>
 
-        {/* Toggles */}
         <div className="mt-3 space-y-2">
-          {[
-            {
-              label: 'باز کردن خودکار سیگنال‌های Fort AI',
-              desc: 'به محض پیدا شدن سیگنال قوی بالای آستانه، بدون کلیک شما باز شود',
-              checked: settings.risk.autoExecuteAiSignals,
-              onToggle: () =>
-                onUpdateSettings((p) => ({
-                  ...p,
-                  risk: { ...p.risk, autoExecuteAiSignals: !p.risk.autoExecuteAiSignals },
-                })),
-            },
-            {
-              label: 'انتقال خودکار SL به نقطه ورود (ریسک‌فری) بعد از TP1',
-              desc: 'پس از برخورد تارگت اول، معامله بدون ضرر محافظت می‌شود',
-              checked: settings.risk.moveSlToBreakevenOnTp1,
-              onToggle: () =>
-                onUpdateSettings((p) => ({
-                  ...p,
-                  risk: { ...p.risk, moveSlToBreakevenOnTp1: !p.risk.moveSlToBreakevenOnTp1 },
-                })),
-            },
-            {
-              label: 'حد ضرر متحرک (Trailing Stop) بعد از TP1',
-              desc: 'حد ضرر را هم‌گام با رشد سود در جهت معامله جابه‌جا می‌کند',
-              checked: settings.risk.trailingAfterTp1,
-              onToggle: () =>
-                onUpdateSettings((p) => ({
-                  ...p,
-                  risk: { ...p.risk, trailingAfterTp1: !p.risk.trailingAfterTp1 },
-                })),
-            },
-          ].map((item) => (
-            <button
-              key={item.label}
-              onClick={item.onToggle}
-              className="flex w-full items-center justify-between gap-3 rounded-xl bg-slate-900/70 px-3 py-2.5 text-right"
-            >
-              <div>
-                <div className="text-xs font-semibold text-slate-100">{item.label}</div>
-                <div className="text-[10px] text-slate-400">{item.desc}</div>
+          <label className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
+            <span className="text-slate-200">باز کردن خودکار سیگنال‌های هوش مصنوعی</span>
+            <input
+              type="checkbox"
+              checked={settings.risk.autoExecuteAiSignals}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  risk: { ...prev.risk, autoExecuteAiSignals: e.target.checked },
+                }))
+              }
+              className="h-4 w-4 accent-teal-400"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-[11px]">
+            <div>
+              <div className="font-semibold text-teal-100">در حالت دمو همه سیگنال‌ها را بدون سقف باز کن</div>
+              <div className="text-[9px] text-teal-200/80">
+                سقف تعداد معامله و محدودیت ضرر روزانه فقط در دمو برداشته می‌شود تا AI از همه سیگنال‌ها یاد بگیرد (در حالت واقعی غیرفعال است).
               </div>
-              <span
-                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                  item.checked ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'
-                }`}
-              >
-                {item.checked ? 'روشن' : 'خاموش'}
-              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.risk.paperOpenAllSignals}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  risk: { ...prev.risk, paperOpenAllSignals: e.target.checked },
+                }))
+              }
+              className="h-4 w-4 shrink-0 accent-teal-400"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
+            <span className="text-slate-200">انتقال خودکار SL به نقطه ورود پس از TP1 (ریسک‌فری)</span>
+            <input
+              type="checkbox"
+              checked={settings.risk.moveSlToBreakevenOnTp1}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  risk: { ...prev.risk, moveSlToBreakevenOnTp1: e.target.checked },
+                }))
+              }
+              className="h-4 w-4 accent-teal-400"
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* Android Keep-Alive & Scanner */}
+      <section className="glass-card rounded-2xl p-4">
+        <div className="flex items-center gap-2">
+          <Smartphone className="h-4 w-4 text-sky-400" />
+          <h2 className="text-xs font-bold text-slate-200">فعال‌ماندن خودکار روی اندروید و اسکنر</h2>
+        </div>
+
+        <div className="mt-3 space-y-2 text-[11px]">
+          <label className="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2">
+            <div>
+              <div className="text-slate-200">سرویس پس‌زمینه دائم (Foreground Keep-Alive)</div>
+              <div className="text-[9px] text-slate-400">از بسته‌شدن ربات توسط اندروید جلوگیری می‌کند</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.keepAliveEnabled}
+              onChange={(e) => onUpdateSettings((prev) => ({ ...prev, keepAliveEnabled: e.target.checked }))}
+              className="h-4 w-4 accent-teal-400"
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2">
+            <span className="text-slate-200">روشن نگه‌داشتن صفحه هنگام باز بودن اپ</span>
+            <input
+              type="checkbox"
+              checked={settings.keepScreenOn}
+              onChange={(e) => onUpdateSettings((prev) => ({ ...prev, keepScreenOn: e.target.checked }))}
+              className="h-4 w-4 accent-teal-400"
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2">
+            <span className="text-slate-200">ارسال اعلان سیگنال جدید و خوردن TP/SL</span>
+            <input
+              type="checkbox"
+              checked={settings.alertsEnabled}
+              onChange={(e) => onUpdateSettings((prev) => ({ ...prev, alertsEnabled: e.target.checked }))}
+              className="h-4 w-4 accent-teal-400"
+            />
+          </label>
+
+          <label className="block pt-1">
+            <span className="text-[10px] text-slate-400">فاصله اسکن خودکار (ثانیه)</span>
+            <select
+              value={settings.scanIntervalSec}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({ ...prev, scanIntervalSec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-white"
+            >
+              <option value={20}>هر ۲۰ ثانیه (سریع)</option>
+              <option value={45}>هر ۴۵ ثانیه (پیشنهادی)</option>
+              <option value={90}>هر ۹۰ ثانیه (کم‌مصرف)</option>
+              <option value={180}>هر ۳ دقیقه</option>
+            </select>
+          </label>
+
+          <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 p-2.5 text-[10px] leading-relaxed text-sky-200">
+            برای اجرای ۲۴ ساعته بدون توقف روی گوشی، در تنظیمات اندروید مسیر <strong>برنامه‌ها ← Fort AI ← باتری ← نامحدود (Unrestricted)</strong> را انتخاب کنید.
+          </div>
+        </div>
+      </section>
+
+      {/* Market Data Source */}
+      <section className="glass-card rounded-2xl p-4">
+        <div className="flex items-center gap-2">
+          <Wifi className="h-4 w-4 text-emerald-400" />
+          <h2 className="text-xs font-bold text-slate-200">منبع دریافت قیمت و کندل‌ها</h2>
+        </div>
+        <p className="mt-1 text-[10px] text-slate-400">
+          در حالت زنده هرگز قیمت ساختگی نمایش داده نمی‌شود؛ اگر صرافی اول در دسترس نباشد از صرافی‌های واقعی دیگر (Toobit، Bybit، Binance، OKX، KuCoin، MEXC) گرفته می‌شود.
+        </p>
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          {DATA_MODES.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => {
+                onUpdateSettings((prev) => ({ ...prev, dataSourceMode: m.id }));
+                onForceRescan();
+              }}
+              className={`rounded-xl border px-2 py-2 text-[10px] font-semibold ${
+                settings.dataSourceMode === m.id
+                  ? 'border-emerald-400 bg-emerald-500/15 text-emerald-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-400'
+              }`}
+            >
+              {m.label}
             </button>
           ))}
         </div>
       </section>
 
-      {/* Android Keep-Alive & Data Source */}
+      {/* Watchlist with Verified Live Lookup */}
       <section className="glass-card rounded-2xl p-4">
-        <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-          <Smartphone className="h-4 w-4 text-sky-400" />
-          فعال نگه‌داشتن اندروید و منبع دیتا
-        </h2>
+        <div className="flex items-center gap-2">
+          <Coins className="h-4 w-4 text-teal-400" />
+          <h2 className="text-xs font-bold text-slate-200">ارزهای تحت نظر ({settings.watchlist.length})</h2>
+        </div>
+        <p className="mt-1 text-[10px] text-slate-400">
+          هنگام افزودن هر ارز، قیمت دقیق آن مستقیم از صرافی تأیید می‌شود تا از تفاوت قیمت جلوگیری شود.
+        </p>
 
-        <div className="mt-3 space-y-2">
+        <div className="mt-2.5 flex gap-2">
+          <input
+            type="text"
+            dir="ltr"
+            value={newCoin}
+            onChange={(e) => setNewCoin(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addCoin()}
+            placeholder="مثلاً AVAX یا PEPE یا SUIUSDT..."
+            className="flex-1 rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-white"
+          />
           <button
-            onClick={() => onUpdateSettings((p) => ({ ...p, keepAliveEnabled: !p.keepAliveEnabled }))}
-            className="flex w-full items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2.5 text-right"
+            onClick={addCoin}
+            disabled={addingCoin}
+            className="inline-flex items-center gap-1 rounded-xl bg-teal-400 px-3 text-xs font-bold text-slate-950 disabled:opacity-60"
           >
-            <div>
-              <div className="text-xs font-semibold text-slate-100">سرویس پایدار اندروید (Foreground Service)</div>
-              <div className="text-[10px] text-slate-400">از بسته‌شدن ربات در پس‌زمینه تا وقتی اینترنت روشن است جلوگیری می‌کند</div>
-            </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                settings.keepAliveEnabled ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-400'
-              }`}
-            >
-              {settings.keepAliveEnabled ? 'روشن' : 'خاموش'}
-            </span>
-          </button>
-
-          <button
-            onClick={() => onUpdateSettings((p) => ({ ...p, keepScreenOn: !p.keepScreenOn }))}
-            className="flex w-full items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2.5 text-right"
-          >
-            <div>
-              <div className="text-xs font-semibold text-slate-100">روشن نگه‌داشتن صفحه نمایش (Wake Lock)</div>
-              <div className="text-[10px] text-slate-400">هنگام باز بودن اپ از خاموش‌شدن صفحه جلوگیری می‌کند</div>
-            </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                settings.keepScreenOn ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-400'
-              }`}
-            >
-              {settings.keepScreenOn ? 'روشن' : 'خاموش'}
-            </span>
+            {addingCoin ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            افزودن
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="flex items-center gap-1 text-[10px] text-slate-400">
-              <Database className="h-3 w-3" />
-              منبع قیمت لحظه‌ای
+        {addFeedback && (
+          <div
+            className={`mt-2 rounded-xl px-3 py-1.5 text-[10px] font-medium ${
+              addFeedback.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200'
+            }`}
+          >
+            {addFeedback.msg}
+          </div>
+        )}
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {settings.watchlist.map((sym) => (
+            <span
+              key={sym}
+              className="ltr-num inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+            >
+              {sym}
+              <button onClick={() => removeCoin(sym)} className="text-slate-400 hover:text-rose-400">
+                <X className="h-3 w-3" />
+              </button>
             </span>
-            <select
-              value={settings.dataSourceMode}
-              onChange={(e) => {
-                clearExchangeCooldowns();
-                onUpdateSettings((p) => ({ ...p, dataSourceMode: e.target.value as DataSourceMode }));
-                onForceRescan();
-              }}
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1.5 text-xs text-white"
-            >
-              <option value="auto">خودکار (Binance/Bybit/Toobit)</option>
-              <option value="toobit">فقط Toobit</option>
-              <option value="binance">فقط Binance</option>
-              <option value="bybit">فقط Bybit</option>
-              <option value="simulated">شبیه‌سازی آفلاین (Demo)</option>
-            </select>
-          </label>
-
-          <label className="rounded-xl bg-slate-900/75 p-2.5">
-            <span className="text-[10px] text-slate-400">بازه اسکن خودکار</span>
-            <select
-              value={settings.scanIntervalSec}
-              onChange={(e) =>
-                onUpdateSettings((p) => ({ ...p, scanIntervalSec: Number(e.target.value) || 45 }))
-              }
-              className="mt-1 w-full rounded-lg bg-slate-950 px-2 py-1.5 text-xs text-white"
-            >
-              <option value={15}>هر ۱۵ ثانیه</option>
-              <option value={30}>هر ۳۰ ثانیه</option>
-              <option value={45}>هر ۴۵ ثانیه</option>
-              <option value={60}>هر ۱ دقیقه</option>
-              <option value={180}>هر ۳ دقیقه</option>
-              <option value={300}>هر ۵ دقیقه</option>
-            </select>
-          </label>
-        </div>
-
-        {/* Watchlist Editor */}
-        <div className="mt-4">
-          <div className="mb-1.5 text-[11px] font-bold text-slate-200">مدیریت لیست ارزها (Watchlist)</div>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              dir="ltr"
-              value={newCoin}
-              onChange={(e) => setNewCoin(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAddCoin()}
-              placeholder="مثلاً AVAX یا LINKUSDT"
-              className="flex-1 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-white placeholder:text-slate-500"
-            />
-            <button
-              onClick={handleAddCoin}
-              className="inline-flex items-center gap-1 rounded-xl bg-teal-400 px-3 py-1.5 text-xs font-bold text-slate-950"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              افزودن
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {settings.watchlist.map((sym) => (
-              <span
-                key={sym}
-                className="ltr-num inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-100"
-              >
-                {sym}
-                {settings.watchlist.length > 1 && (
-                  <button
-                    onClick={() => handleRemoveCoin(sym)}
-                    className="text-slate-400 hover:text-rose-400"
-                    aria-label={`حذف ${sym}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
+          ))}
         </div>
       </section>
+
+      <div className="pb-2 text-center text-[10px] text-slate-500">
+        Fort AI v1.1.0 · موتور تحلیل ۱۲ فکتوره · همه داده‌ها و کلیدهای API فقط به صورت محلی روی گوشی شما ذخیره می‌شوند.
+      </div>
     </div>
   );
 }

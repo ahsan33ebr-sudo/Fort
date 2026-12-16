@@ -7,7 +7,7 @@ import {
   type ChannelStats,
   type TrackedSignal,
 } from '../types/trading';
-import { createInitialBrain } from '../engine/learner';
+import { createInitialBrain, migrateBrain } from '../engine/learner';
 
 const KEYS = {
   settings: 'fort_ai_settings_v1',
@@ -15,6 +15,8 @@ const KEYS = {
   signals: 'fort_ai_signals_v1',
   channels: 'fort_ai_channels_v1',
 };
+
+export const CURRENT_SETTINGS_VERSION = 2;
 
 export const DEFAULT_ALLOWED_PACKAGES = [
   'org.telegram.messenger',
@@ -27,6 +29,7 @@ export const DEFAULT_ALLOWED_PACKAGES = [
 
 export function createDefaultSettings(): AppSettings {
   return {
+    settingsVersion: CURRENT_SETTINGS_VERSION,
     executionMode: 'paper',
     exchange: 'toobit',
     marketType: 'futures',
@@ -44,13 +47,15 @@ export function createDefaultSettings(): AppSettings {
       maxOpenTrades: 3,
       maxDailyLossPct: 5,
       leverage: 3,
-      minConfidence: 60,
-      minRiskReward: 1.5,
+      minConfidence: 62,
+      minRiskReward: 1.6,
+      minSignalGrade: 'A',
       moveSlToBreakevenOnTp1: true,
       trailingAfterTp1: false,
-      autoExecuteAiSignals: false,
+      autoExecuteAiSignals: true,
+      paperOpenAllSignals: true,
       autoExecuteChannelSignals: false,
-      minChannelAiScore: 66,
+      minChannelAiScore: 68,
       feeRatePct: 0.05,
       slippagePct: 0.02,
       signalExpiryHours: 12,
@@ -114,9 +119,11 @@ export async function loadPersistedState(): Promise<{
     const rawSettings = await readRaw(KEYS.settings);
     if (rawSettings) {
       const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
+      const prevVersion = Number(parsed.settingsVersion ?? 1);
       settings = {
         ...defaults,
         ...parsed,
+        settingsVersion: CURRENT_SETTINGS_VERSION,
         risk: { ...defaults.risk, ...(parsed.risk ?? {}) },
         credentials: {
           toobit: { ...defaults.credentials.toobit, ...(parsed.credentials?.toobit ?? {}) },
@@ -133,6 +140,16 @@ export async function loadPersistedState(): Promise<{
             ? parsed.watchlist
             : defaults.watchlist,
       };
+
+      // Migrate v1 installs so Demo auto-opens every AI signal to learn from them
+      if (prevVersion < 2) {
+        if (settings.executionMode === 'paper') {
+          settings.risk.autoExecuteAiSignals = true;
+        }
+        settings.risk.paperOpenAllSignals = true;
+        settings.risk.minSignalGrade = settings.risk.minSignalGrade ?? 'A';
+        if (settings.risk.minRiskReward < 1.55) settings.risk.minRiskReward = 1.6;
+      }
     }
   } catch {
     settings = defaults;
@@ -141,10 +158,8 @@ export async function loadPersistedState(): Promise<{
   try {
     const rawBrain = await readRaw(KEYS.brain);
     if (rawBrain) {
-      const parsed = JSON.parse(rawBrain) as AIBrainState;
-      if (parsed && parsed.weights && parsed.factorStats) {
-        brain = { ...createInitialBrain(), ...parsed };
-      }
+      const parsed = JSON.parse(rawBrain) as Partial<AIBrainState>;
+      brain = migrateBrain(parsed);
     }
   } catch {
     brain = createInitialBrain();
@@ -154,7 +169,7 @@ export async function loadPersistedState(): Promise<{
     const rawSignals = await readRaw(KEYS.signals);
     if (rawSignals) {
       const parsed = JSON.parse(rawSignals);
-      if (Array.isArray(parsed)) signals = parsed.slice(0, 150);
+      if (Array.isArray(parsed)) signals = parsed.slice(0, 250);
     }
   } catch {
     signals = [];
@@ -182,7 +197,7 @@ export async function saveBrain(brain: AIBrainState): Promise<void> {
 }
 
 export async function saveSignals(signals: TrackedSignal[]): Promise<void> {
-  await writeRaw(KEYS.signals, JSON.stringify(signals.slice(0, 150)));
+  await writeRaw(KEYS.signals, JSON.stringify(signals.slice(0, 250)));
 }
 
 export async function saveChannelStats(stats: Record<string, ChannelStats>): Promise<void> {

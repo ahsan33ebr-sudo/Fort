@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   CheckCircle2,
   Layers,
   RefreshCw,
@@ -9,9 +10,12 @@ import {
 } from 'lucide-react';
 import {
   COIN_NAME_FA,
+  PROVIDER_LABEL,
   type AnalysisResult,
   type AppSettings,
   type Candle,
+  type FactorFamily,
+  type SignalGrade,
   type TickerInfo,
   type Timeframe,
 } from '../types/trading';
@@ -25,6 +29,7 @@ interface AnalyzerTabProps {
   candles: Candle[];
   ticker: TickerInfo | undefined;
   analysis: AnalysisResult | null;
+  priceError?: string;
   settings: AppSettings;
   isScanning: boolean;
   hasOpenPosition: boolean;
@@ -36,6 +41,20 @@ interface AnalyzerTabProps {
 
 const TIMEFRAMES: Timeframe[] = ['5m', '15m', '1h', '4h'];
 
+const FAMILY_BADGE: Record<FactorFamily, { label: string; cls: string }> = {
+  trend: { label: 'روند', cls: 'bg-sky-500/15 text-sky-300' },
+  momentum: { label: 'مومنتوم', cls: 'bg-violet-500/15 text-violet-300' },
+  structure: { label: 'ساختار', cls: 'bg-amber-500/15 text-amber-300' },
+  flow: { label: 'حجم/نوسان', cls: 'bg-teal-500/15 text-teal-300' },
+};
+
+const GRADE_STYLE: Record<SignalGrade, string> = {
+  'A+': 'bg-teal-400/20 text-teal-200 ring-1 ring-teal-400/40',
+  A: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30',
+  B: 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/30',
+  C: 'bg-slate-800 text-slate-300',
+};
+
 export function AnalyzerTab({
   symbol,
   watchlist,
@@ -43,6 +62,7 @@ export function AnalyzerTab({
   candles,
   ticker,
   analysis,
+  priceError,
   settings,
   isScanning,
   hasOpenPosition,
@@ -56,12 +76,11 @@ export function AnalyzerTab({
   const [showLevels, setShowLevels] = useState(true);
 
   const up = (ticker?.change24hPct ?? 0) >= 0;
-  const candidateSide: 'LONG' | 'SHORT' =
-    analysis && analysis.side !== 'NEUTRAL'
+  const candidateSide: 'LONG' | 'SHORT' = analysis
+    ? analysis.side !== 'NEUTRAL'
       ? analysis.side
-      : analysis && analysis.rawScore >= 0
-        ? 'LONG'
-        : 'SHORT';
+      : analysis.candidateSide
+    : 'LONG';
 
   return (
     <div className="space-y-4">
@@ -93,17 +112,24 @@ export function AnalyzerTab({
               <h1 className="ltr-num text-lg font-extrabold text-white">{symbol}</h1>
               <span className="text-xs text-slate-400">{COIN_NAME_FA[symbol] ?? ''}</span>
             </div>
-            <div className="mt-1 flex items-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               <span className="ltr-num text-xl font-black text-slate-50">
                 {ticker ? `$${formatPrice(ticker.price)}` : '—'}
               </span>
-              <span
-                className={`ltr-num rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
-                  up ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
-                }`}
-              >
-                {ticker ? formatPct(ticker.change24hPct) : '—'}
-              </span>
+              {ticker && (
+                <>
+                  <span
+                    className={`ltr-num rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                      up ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                    }`}
+                  >
+                    {formatPct(ticker.change24hPct)}
+                  </span>
+                  <span className="ltr-num rounded-md bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    {PROVIDER_LABEL[ticker.source]} · {ticker.marketTypeUsed === 'futures' ? 'Futures' : 'Spot'}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -132,16 +158,28 @@ export function AnalyzerTab({
           </div>
         </div>
 
-        {/* Chart */}
+        {/* Chart or Error */}
         <div className="mt-3">
-          <CandlestickChart
-            candles={candles}
-            analysis={analysis}
-            showEma={showEma}
-            showBb={showBb}
-            showLevels={showLevels}
-            height={290}
-          />
+          {candles.length === 0 && priceError ? (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-center text-xs text-rose-100">
+              <div>{priceError}</div>
+              <button
+                onClick={onRefresh}
+                className="mt-3 rounded-xl bg-rose-500 px-4 py-1.5 text-xs font-bold text-white"
+              >
+                تلاش مجدد برای دریافت قیمت واقعی
+              </button>
+            </div>
+          ) : (
+            <CandlestickChart
+              candles={candles}
+              analysis={analysis}
+              showEma={showEma}
+              showBb={showBb}
+              showLevels={showLevels}
+              height={290}
+            />
+          )}
         </div>
 
         {/* Overlay toggles */}
@@ -174,7 +212,7 @@ export function AnalyzerTab({
           </div>
           {analysis && (
             <span className="text-[10px] text-slate-400">
-              منبع: <span className="ltr-num text-slate-200">{analysis.source}</span>
+              تایم‌ها: <span className="ltr-num text-slate-200">{analysis.timeframe} / {analysis.higherTimeframe} / {analysis.macroTimeframe}</span>
             </span>
           )}
         </div>
@@ -184,13 +222,16 @@ export function AnalyzerTab({
         <>
           {/* AI Verdict & Entry/SL/TP Card */}
           <section className="glass-card rounded-2xl p-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-teal-400" />
-                  <span className="text-xs font-bold text-slate-200">خروجی نهایی موتور ۹ فکتوره AI</span>
+                  <span className="text-xs font-bold text-slate-200">موتور ۱۲ فکتوره · ۳ تایم‌فریم</span>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className={`ltr-num rounded-lg px-2 py-1 text-xs font-black ${GRADE_STYLE[analysis.grade]}`}>
+                    گرید {analysis.grade}
+                  </span>
                   <span
                     className={`rounded-xl px-3 py-1 text-xs font-extrabold ${
                       analysis.side === 'LONG'
@@ -204,53 +245,92 @@ export function AnalyzerTab({
                       ? 'سیگنال خرید (LONG)'
                       : analysis.side === 'SHORT'
                         ? 'سیگنال فروش (SHORT)'
-                        : 'خنثی · انتظار (NO TRADE)'}
+                        : 'خنثی · انتظار'}
                   </span>
-                  <span className="rounded-lg bg-slate-800/90 px-2 py-1 text-[11px] text-slate-200">
+                  <span className="rounded-lg bg-slate-800/90 px-2 py-1 text-[10px] text-slate-200">
                     {analysis.regimeLabelFa}
                   </span>
-                  <span className="rounded-lg bg-slate-800/90 px-2 py-1 text-[11px] text-slate-300">
-                    {analysis.structureLabelFa}
+                  <span className="rounded-lg bg-slate-800/90 px-2 py-1 text-[10px] text-slate-300">
+                    {analysis.familiesAgreed}/4 خانواده
                   </span>
                 </div>
               </div>
 
               <div className="shrink-0 text-left">
-                <div className="text-[10px] text-slate-400">اطمینان کالیبره‌شده</div>
+                <div className="text-[10px] text-slate-400">اطمینان AI</div>
                 <div className="ltr-num text-2xl font-black text-teal-300">{analysis.confidence}%</div>
                 <div className="text-[10px] text-slate-400">اجماع: {analysis.consensusPct}%</div>
               </div>
             </div>
 
+            {/* Special Signal Highlights */}
+            {(analysis.sweepFa || analysis.fibZoneFa || analysis.divergenceFa || analysis.indicators.squeezeOn) && (
+              <div className="mt-3 flex flex-wrap gap-1.5 text-[10px]">
+                {analysis.sweepFa && (
+                  <span className="rounded-lg bg-amber-500/15 px-2 py-1 font-semibold text-amber-200">
+                    ⚡ {analysis.sweepFa}
+                  </span>
+                )}
+                {analysis.fibZoneFa && (
+                  <span className="rounded-lg bg-violet-500/15 px-2 py-1 font-semibold text-violet-200">
+                    📐 {analysis.fibZoneFa}
+                  </span>
+                )}
+                {analysis.divergenceFa && (
+                  <span className="rounded-lg bg-sky-500/15 px-2 py-1 font-semibold text-sky-200">
+                    🔀 {analysis.divergenceFa}
+                  </span>
+                )}
+                {analysis.indicators.squeezeOn && (
+                  <span className="rounded-lg bg-teal-500/15 px-2 py-1 font-semibold text-teal-200">
+                    🔥 TTM Squeeze فعال
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Entry / SL / TP grid */}
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
               <div className="rounded-xl bg-slate-900/80 p-2.5">
                 <div className="text-[10px] text-slate-400">نقطه ورود</div>
-                <div className="ltr-num mt-0.5 text-sm font-bold text-sky-300">{formatPrice(analysis.entry)}</div>
+                <div className="ltr-num mt-0.5 text-xs font-bold text-sky-300">{formatPrice(analysis.entry)}</div>
               </div>
               <div className="rounded-xl bg-slate-900/80 p-2.5">
                 <div className="text-[10px] text-slate-400">حد ضرر SL ({analysis.slDistancePct}%)</div>
-                <div className="ltr-num mt-0.5 text-sm font-bold text-rose-300">{formatPrice(analysis.stopLoss)}</div>
+                <div className="ltr-num mt-0.5 text-xs font-bold text-rose-300">{formatPrice(analysis.stopLoss)}</div>
               </div>
               <div className="rounded-xl bg-slate-900/80 p-2.5">
                 <div className="text-[10px] text-slate-400">TP1 (1:{analysis.riskRewardTP1})</div>
-                <div className="ltr-num mt-0.5 text-sm font-bold text-emerald-300">
+                <div className="ltr-num mt-0.5 text-xs font-bold text-emerald-300">
                   {formatPrice(analysis.takeProfits[0])}
                 </div>
               </div>
               <div className="rounded-xl bg-slate-900/80 p-2.5">
                 <div className="text-[10px] text-slate-400">TP2 (1:{analysis.riskRewardTP2})</div>
-                <div className="ltr-num mt-0.5 text-sm font-bold text-emerald-200">
+                <div className="ltr-num mt-0.5 text-xs font-bold text-emerald-200">
                   {formatPrice(analysis.takeProfits[1])}
                 </div>
               </div>
               <div className="col-span-2 rounded-xl bg-slate-900/80 p-2.5 sm:col-span-1">
                 <div className="text-[10px] text-slate-400">TP3 (1:{analysis.riskRewardTP3})</div>
-                <div className="ltr-num mt-0.5 text-sm font-bold text-teal-300">
+                <div className="ltr-num mt-0.5 text-xs font-bold text-teal-300">
                   {formatPrice(analysis.takeProfits[2])}
                 </div>
               </div>
             </div>
+
+            {/* Filter Blocks (why NEUTRAL was blocked) */}
+            {analysis.side === 'NEUTRAL' && analysis.filterReasonsFa.length > 0 && (
+              <div className="mt-3 rounded-xl border border-rose-500/20 bg-rose-500/10 p-2.5 text-[11px] text-rose-200">
+                <div className="mb-1 flex items-center gap-1 font-bold text-rose-100">
+                  <Ban className="h-3.5 w-3.5" />
+                  دلیل مسدود شدن سیگنال (حفاظت از سرمایه):
+                </div>
+                {analysis.filterReasonsFa.map((fr, i) => (
+                  <div key={i}>• {fr}</div>
+                ))}
+              </div>
+            )}
 
             {/* Reasons & Warnings */}
             <div className="mt-3 space-y-1.5 text-[11px]">
@@ -282,7 +362,7 @@ export function AnalyzerTab({
                 {hasOpenPosition
                   ? 'معامله باز روی این ارز فعال است'
                   : analysis.side === 'NEUTRAL'
-                    ? `باز کردن دستی ${candidateSide} (خارج از آستانه AI)`
+                    ? `باز کردن دستی ${candidateSide} (خارج از فیلتر AI)`
                     : settings.executionMode === 'paper'
                       ? `باز کردن ${analysis.side} در دمو + پایش SL/TP`
                       : `ارسال ${analysis.side} به ${settings.exchange.toUpperCase()}`}
@@ -290,12 +370,12 @@ export function AnalyzerTab({
             </div>
           </section>
 
-          {/* 9-Factor Weighted Breakdown */}
+          {/* 12-Factor Weighted Breakdown */}
           <section className="glass-card rounded-2xl p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
                 <Layers className="h-4 w-4 text-violet-400" />
-                ریزامتیاز ۹ ماژول تحلیل (با وزن‌های یادگرفته‌شده)
+                ریزامتیاز ۱۲ ماژول تحلیل (با وزن‌های یادگرفته‌شده)
               </h2>
               <span className="ltr-num text-[11px] text-slate-400">
                 Score: {analysis.rawScore > 0 ? '+' : ''}
@@ -307,19 +387,25 @@ export function AnalyzerTab({
               {analysis.factors.map((f) => {
                 const pct = Math.min(100, Math.abs(f.score) * 100);
                 const bullish = f.score >= 0;
+                const fam = FAMILY_BADGE[f.family];
                 return (
                   <div key={f.id} className="rounded-xl bg-slate-900/70 p-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-slate-100">{f.labelFa}</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="ltr-num rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    <div className="flex items-center justify-between gap-1.5 text-xs">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${fam.cls}`}>
+                          {fam.label}
+                        </span>
+                        <span className="truncate font-semibold text-slate-100">{f.labelFa}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="ltr-num rounded-md bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">
                           {f.metric}
                         </span>
-                        <span className="ltr-num rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                        <span className="ltr-num rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-violet-300">
                           w:{f.weight.toFixed(2)}
                         </span>
                         <span
-                          className={`ltr-num w-10 text-left text-[11px] font-bold ${
+                          className={`ltr-num w-9 text-left text-[11px] font-bold ${
                             bullish ? 'text-emerald-300' : 'text-rose-300'
                           }`}
                         >
@@ -329,7 +415,6 @@ export function AnalyzerTab({
                       </div>
                     </div>
                     <div className="mt-1 text-[10px] text-slate-400">{f.summaryFa}</div>
-                    {/* Diverging centered bar */}
                     <div dir="ltr" className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                       <div className="flex w-1/2 justify-end">
                         {!bullish && (
@@ -355,21 +440,30 @@ export function AnalyzerTab({
               <ShieldCheck className="h-4 w-4 text-sky-400" />
               مقادیر دقیق اندیکاتورها
             </h2>
-            <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+            <div className="grid grid-cols-3 gap-2 text-center text-[10px]">
               {[
                 { k: 'RSI (14)', v: analysis.indicators.rsi14.toFixed(1) },
                 { k: 'Stoch RSI', v: analysis.indicators.stochK.toFixed(1) },
                 { k: 'ADX (14)', v: analysis.indicators.adx14.toFixed(1) },
                 { k: 'ATR %', v: `${analysis.indicators.atrPct.toFixed(2)}%` },
                 { k: 'MFI (14)', v: analysis.indicators.mfi14.toFixed(1) },
-                { k: 'CCI (20)', v: analysis.indicators.cci20.toFixed(0) },
+                { k: 'CVD شیب', v: `${analysis.indicators.cvdSlope >= 0 ? '+' : ''}${analysis.indicators.cvdSlope.toFixed(2)}` },
                 { k: 'VWAP', v: formatPrice(analysis.indicators.vwap) },
-                { k: 'حجم نسبی', v: `${analysis.indicators.relativeVolume.toFixed(2)}x` },
+                { k: 'POC حجم', v: formatPrice(analysis.indicators.pocPrice) },
                 { k: 'Supertrend', v: analysis.indicators.supertrendDir === 1 ? 'صعودی ↑' : 'نزولی ↓' },
+                { k: 'حجم نسبی', v: `${analysis.indicators.relativeVolume.toFixed(2)}x` },
+                { k: 'TTM Squeeze', v: analysis.indicators.squeezeOn ? 'فشرده' : 'آزاد' },
+                {
+                  k: 'Funding Rate',
+                  v:
+                    analysis.indicators.fundingRate !== undefined
+                      ? `${(analysis.indicators.fundingRate * 100).toFixed(4)}%`
+                      : '—',
+                },
               ].map((item) => (
                 <div key={item.k} className="rounded-xl bg-slate-900/75 p-2">
-                  <div className="text-[10px] text-slate-400">{item.k}</div>
-                  <div className="ltr-num mt-0.5 font-bold text-slate-100">{item.v}</div>
+                  <div className="text-[9px] text-slate-400">{item.k}</div>
+                  <div className="ltr-num mt-0.5 truncate font-bold text-slate-100">{item.v}</div>
                 </div>
               ))}
             </div>

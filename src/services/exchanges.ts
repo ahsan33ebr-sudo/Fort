@@ -44,16 +44,30 @@ export function validatePreTradeSafety(params: {
   risk: RiskConfig;
   marketType: MarketType;
   isLive: boolean;
+  /** Allows Paper/Demo mode to open every AI signal for full learning & auditing */
+  bypassDemoLimits?: boolean;
 }): { allowed: boolean; reasonFa?: string } {
-  const { side, entry, stopLoss, takeProfits, openCount, dailyLossPct, risk, marketType, isLive } = params;
+  const {
+    side,
+    entry,
+    stopLoss,
+    takeProfits,
+    openCount,
+    dailyLossPct,
+    risk,
+    marketType,
+    isLive,
+    bypassDemoLimits = false,
+  } = params;
 
-  if (dailyLossPct >= risk.maxDailyLossPct) {
+  const enforceLimits = isLive || !bypassDemoLimits;
+  if (enforceLimits && dailyLossPct >= risk.maxDailyLossPct) {
     return {
       allowed: false,
       reasonFa: `کلید اضطراری فعال شد: زیان روزانه (${dailyLossPct.toFixed(1)}%) به سقف مجاز (${risk.maxDailyLossPct}%) رسیده است.`,
     };
   }
-  if (openCount >= risk.maxOpenTrades) {
+  if (enforceLimits && openCount >= risk.maxOpenTrades) {
     return {
       allowed: false,
       reasonFa: `حداکثر تعداد معاملات همزمان (${risk.maxOpenTrades}) پر شده است.`,
