@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">موتورلب</string>
+    <string name="title_activity_main">موتورلب</string>
+    <string name="package_name">com.motorlab.simulator</string>
+    <string name="custom_url_scheme">com.motorlab.simulator</string>
+</resources>

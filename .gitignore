@@ -1,0 +1,9 @@
+node_modules/
+dist/
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+motorlab-android-project.zip
+.DS_Store
