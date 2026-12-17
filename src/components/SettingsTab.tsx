@@ -16,6 +16,7 @@ import {
   type ExchangeId,
   type MarketProviderId,
   type SignalGrade,
+  type TradeExecutionSource,
 } from '../types/trading';
 import type { AddCoinOutcome } from '../App';
 
@@ -43,10 +44,18 @@ const DATA_MODES: Array<{ id: 'auto' | MarketProviderId | 'simulated'; label: st
   { id: 'simulated', label: 'شبیه‌سازی آفلاین (تست)' },
 ];
 
-const GRADE_OPTIONS: Array<{ id: Exclude<SignalGrade, 'C'>; label: string; desc: string }> = [
-  { id: 'A+', label: 'فقط A+', desc: 'فوق‌العاده سخت‌گیرانه' },
-  { id: 'A', label: 'A و A+', desc: 'پیشنهادی (متعادل و دقیق)' },
-  { id: 'B', label: 'B به بالا', desc: 'تعداد سیگنال بیشتر' },
+const GRADE_OPTIONS: Array<{ id: SignalGrade; label: string; desc: string }> = [
+  { id: 'A+', label: 'فقط A+', desc: 'بسیار سخت‌گیرانه' },
+  { id: 'A', label: 'A و A+', desc: 'پیشنهادی' },
+  { id: 'B', label: 'B به بالا', desc: 'سیگنال بیشتر' },
+  { id: 'C', label: 'همه (از C)', desc: 'شامل امتیاز پایین' },
+];
+
+const SOURCE_OPTIONS: Array<{ id: TradeExecutionSource; label: string; desc: string }> = [
+  { id: 'ai_only', label: 'فقط ربات AI', desc: 'صرفاً سیگنال‌های Fort AI' },
+  { id: 'channel_only', label: 'فقط کانال‌ها', desc: 'صرفاً بله / تلگرام / اعلان' },
+  { id: 'both', label: 'هر دو با هم', desc: 'هم ربات هم کانال‌ها' },
+  { id: 'off', label: 'خاموش (دستی)', desc: 'بدون باز کردن خودکار' },
 ];
 
 export function SettingsTab({
@@ -149,6 +158,7 @@ export function SettingsTab({
                   onUpdateSettings((prev) => ({
                     ...prev,
                     executionMode: 'live',
+                    liveTradeSource: 'off',
                     risk: {
                       ...prev.risk,
                       autoExecuteAiSignals: false,
@@ -190,6 +200,82 @@ export function SettingsTab({
             />
           </div>
         )}
+
+        {/* Trade Source Selector: separate for Demo & Live (Toobit/Binance/Bybit) */}
+        <div className="mt-3.5 space-y-3 border-t border-slate-800/80 pt-3">
+          <div>
+            <div className="text-[11px] font-bold text-rose-200">
+              وقتی به {settings.exchange.toUpperCase()} وصل است (حالت واقعی) کدام سیگنال‌ها باز شوند؟
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              {SOURCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() =>
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      liveTradeSource: opt.id,
+                      risk:
+                        prev.executionMode === 'live'
+                          ? {
+                              ...prev.risk,
+                              autoExecuteAiSignals: opt.id === 'ai_only' || opt.id === 'both',
+                              autoExecuteChannelSignals: opt.id === 'channel_only' || opt.id === 'both',
+                            }
+                          : prev.risk,
+                    }))
+                  }
+                  className={`rounded-xl border p-2 text-right transition ${
+                    settings.liveTradeSource === opt.id
+                      ? 'border-rose-400 bg-rose-500/15 text-rose-100'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                  }`}
+                >
+                  <div className="text-[11px] font-extrabold">{opt.label}</div>
+                  <div className="text-[9px] opacity-80">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold text-teal-200">
+              در حالت دمو (Paper) کدام سیگنال‌ها خودکار باز شوند؟
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              {SOURCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() =>
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      paperTradeSource: opt.id,
+                      risk:
+                        prev.executionMode === 'paper'
+                          ? {
+                              ...prev.risk,
+                              autoExecuteAiSignals: opt.id === 'ai_only' || opt.id === 'both',
+                              autoExecuteChannelSignals: opt.id === 'channel_only' || opt.id === 'both',
+                            }
+                          : prev.risk,
+                    }))
+                  }
+                  className={`rounded-xl border p-2 text-right transition ${
+                    settings.paperTradeSource === opt.id
+                      ? 'border-teal-400 bg-teal-500/15 text-teal-100'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                  }`}
+                >
+                  <div className="text-[11px] font-extrabold">{opt.label}</div>
+                  <div className="text-[9px] opacity-80">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+            <div className="mt-1 text-[9px] text-slate-400">
+              نتیجه معاملات کانال‌ها هرگز با موجودی و آمار Fort AI قاطی نمی‌شود و جداگانه مقایسه می‌شود.
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Exchange & API Keys */}
@@ -293,7 +379,7 @@ export function SettingsTab({
         {/* Signal Grade Filter */}
         <div className="mt-3">
           <div className="mb-1.5 text-[10px] text-slate-400">حداقل درجه کیفیت (Grade) برای صدور سیگنال</div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {GRADE_OPTIONS.map((g) => (
               <button
                 key={g.id}
@@ -425,20 +511,6 @@ export function SettingsTab({
         </div>
 
         <div className="mt-3 space-y-2">
-          <label className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
-            <span className="text-slate-200">باز کردن خودکار سیگنال‌های هوش مصنوعی</span>
-            <input
-              type="checkbox"
-              checked={settings.risk.autoExecuteAiSignals}
-              onChange={(e) =>
-                onUpdateSettings((prev) => ({
-                  ...prev,
-                  risk: { ...prev.risk, autoExecuteAiSignals: e.target.checked },
-                }))
-              }
-              className="h-4 w-4 accent-teal-400"
-            />
-          </label>
           <label className="flex items-center justify-between gap-2 rounded-xl border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-[11px]">
             <div>
               <div className="font-semibold text-teal-100">در حالت دمو همه سیگنال‌ها را بدون سقف باز کن</div>
@@ -456,6 +528,44 @@ export function SettingsTab({
                 }))
               }
               className="h-4 w-4 shrink-0 accent-teal-400"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px]">
+            <div>
+              <div className="font-semibold text-amber-100">تست سیگنال‌های امتیاز پایین در دمو (ریسک ۰.۵x)</div>
+              <div className="text-[9px] text-amber-200/80">
+                چون ممکن است معاملات امتیاز پایین هم سود بدهند، ربات آن‌ها را در دمو با نصف ریسک تست می‌کند و آمار هر درجه (A+/A/B/C) را جداگانه یاد می‌گیرد. اگر خاموش باشد به‌صورت «سایه» پایش می‌شوند.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.risk.paperOpenLowScore}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  risk: { ...prev.risk, paperOpenLowScore: e.target.checked },
+                }))
+              }
+              className="h-4 w-4 shrink-0 accent-amber-400"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-2 text-[11px]">
+            <div>
+              <div className="font-semibold text-violet-100">باز کردن همه سیگنال‌های کانال بدون رد توسط AI</div>
+              <div className="text-[9px] text-violet-200/80">
+                هر سیگنالی کانال‌های بله/تلگرام دادند باز می‌شود (حتی اگر AI امتیاز پایین بدهد) تا برآیند واقعی کانال مشخص و با AI مقایسه شود.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.risk.channelOpenAllWithoutFilter}
+              onChange={(e) =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  risk: { ...prev.risk, channelOpenAllWithoutFilter: e.target.checked },
+                }))
+              }
+              className="h-4 w-4 shrink-0 accent-violet-400"
             />
           </label>
           <label className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
@@ -623,7 +733,7 @@ export function SettingsTab({
       </section>
 
       <div className="pb-2 text-center text-[10px] text-slate-500">
-        Fort AI v1.2.0 · موتور تحلیل ۱۲ فکتوره · همه داده‌ها و کلیدهای API فقط به صورت محلی روی گوشی شما ذخیره می‌شوند.
+        Fort AI v1.3.0 APEX · موتور اختصاصی ۱۶ فکتوره · همه داده‌ها و کلیدهای API فقط به صورت محلی روی گوشی شما ذخیره می‌شوند.
       </div>
     </div>
   );

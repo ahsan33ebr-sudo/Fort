@@ -22,6 +22,7 @@ import {
   type ActivityLog,
   type AnalysisResult,
   type AppSettings,
+  type ChannelStats,
   type SignalGrade,
   type TickerInfo,
   type TrackedSignal,
@@ -44,6 +45,9 @@ interface DashboardTabProps {
   equityUsdt: number;
   realizedPnlUsdt: number;
   unrealizedPnlUsdt: number;
+  channelRealizedPnlUsdt: number;
+  channelUnrealizedPnlUsdt: number;
+  channelStats: Record<string, ChannelStats>;
   tickers: Record<string, TickerInfo>;
   analyses: Record<string, AnalysisResult>;
   fetchErrors: Record<string, string>;
@@ -73,6 +77,9 @@ export function DashboardTab({
   equityUsdt,
   realizedPnlUsdt,
   unrealizedPnlUsdt,
+  channelRealizedPnlUsdt,
+  channelUnrealizedPnlUsdt,
+  channelStats,
   tickers,
   analyses,
   fetchErrors,
@@ -95,9 +102,34 @@ export function DashboardTab({
 
   const summary = getBrainSummary(brain);
   const openSignals = signals.filter(isSignalOpen);
+  const aiOpenCount = openSignals.filter((s) => s.source === 'ai').length;
+  const chOpenCount = openSignals.filter((s) => s.source !== 'ai').length;
   const totalPnl = realizedPnlUsdt + unrealizedPnlUsdt;
   const totalPnlPct =
     settings.paperInitialBalance > 0 ? (totalPnl / settings.paperInitialBalance) * 100 : 0;
+
+  // Aggregate channel totals strictly separated from Fort AI
+  const chList = Object.values(channelStats);
+  const chWins = chList.reduce((a, c) => a + c.wins, 0);
+  const chLosses = chList.reduce((a, c) => a + c.losses, 0);
+  const chDecided = chWins + chLosses;
+  const chWinRate = chDecided > 0 ? (chWins / chDecided) * 100 : 0;
+  const chTotalR = chList.reduce((a, c) => a + c.totalR, 0);
+  const chGrossP = chList.reduce((a, c) => a + (c.grossProfitUsdt ?? Math.max(0, c.totalPnlUsdt)), 0);
+  const chGrossL = chList.reduce((a, c) => a + (c.grossLossUsdt ?? Math.max(0, -c.totalPnlUsdt)), 0);
+  const chPf = chGrossL > 0 ? chGrossP / chGrossL : chGrossP > 0 ? 9.99 : 0;
+  const chTotalPnl = channelRealizedPnlUsdt + channelUnrealizedPnlUsdt;
+
+  const activeSource =
+    settings.executionMode === 'paper' ? settings.paperTradeSource : settings.liveTradeSource;
+  const sourceBadgeFa =
+    activeSource === 'both'
+      ? 'منبع: AI + کانال‌ها'
+      : activeSource === 'ai_only'
+        ? 'منبع: فقط AI'
+        : activeSource === 'channel_only'
+          ? 'منبع: فقط کانال‌ها'
+          : 'منبع: دستی (خاموش)';
 
   const isDemoAutoAll =
     settings.executionMode === 'paper' &&
@@ -138,7 +170,7 @@ export function DashboardTab({
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
               <span>
                 {settings.executionMode === 'paper'
-                  ? 'موجودی حساب دمو (Paper)'
+                  ? 'حساب دمو خالص Fort AI (جدا از کانال‌ها)'
                   : `حساب واقعی (${settings.exchange.toUpperCase()})`}
               </span>
               <span className="rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] text-teal-300">
@@ -215,6 +247,54 @@ export function DashboardTab({
         </div>
       </section>
 
+      {/* Head-to-Head Comparison: Fort AI vs External Channels (strictly separated) */}
+      <section className="glass-card rounded-2xl border border-slate-800/90 p-3.5">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="text-[11px] font-extrabold text-white">مقایسه زنده: Fort AI در برابر کانال‌ها</div>
+          <button
+            onClick={() => onNavigate('channels')}
+            className="text-[10px] font-semibold text-teal-300 hover:underline"
+          >
+            جدول کانال‌ها ←
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-xl border border-teal-500/25 bg-teal-500/10 p-2.5">
+            <div className="text-[10px] font-bold text-teal-200">ربات Fort AI</div>
+            <div className={`ltr-num mt-0.5 text-sm font-black ${totalPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {formatUsdt(totalPnl, true)}
+            </div>
+            <div className="ltr-num mt-1 text-[10px] text-slate-300">
+              {formatR(brain.totalR)} · {summary.decided > 0 ? `${summary.winRatePct.toFixed(0)}% برد` : 'بدون بسته'}
+            </div>
+            <div className="ltr-num text-[9px] text-slate-400">
+              PF {summary.decided > 0 ? summary.profitFactor.toFixed(2) : '—'} · باز: {aiOpenCount}
+            </div>
+          </div>
+          <div className="rounded-xl border border-violet-500/25 bg-violet-500/10 p-2.5">
+            <div className="text-[10px] font-bold text-violet-200">کانال‌ها (بله/تلگرام)</div>
+            <div className={`ltr-num mt-0.5 text-sm font-black ${chTotalPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {formatUsdt(chTotalPnl, true)}
+            </div>
+            <div className="ltr-num mt-1 text-[10px] text-slate-300">
+              {formatR(chTotalR)} · {chDecided > 0 ? `${chWinRate.toFixed(0)}% برد` : 'بدون بسته'}
+            </div>
+            <div className="ltr-num text-[9px] text-slate-400">
+              PF {chDecided > 0 ? chPf.toFixed(2) : '—'} · باز: {chOpenCount}
+            </div>
+          </div>
+        </div>
+        {summary.decided > 0 && chDecided > 0 && (
+          <div className="mt-2 rounded-lg bg-slate-900/80 px-2.5 py-1 text-center text-[10px] font-bold text-slate-200">
+            {brain.totalR > chTotalR
+              ? `🏆 Fort AI فعلاً ${formatR(brain.totalR - chTotalR)} جلوتر از میانگین کانال‌هاست`
+              : brain.totalR < chTotalR
+                ? `📡 کانال‌ها فعلاً ${formatR(chTotalR - brain.totalR)} جلوتر از Fort AI هستند`
+                : '⚖️ برآیند R ربات و کانال‌ها فعلاً برابر است'}
+          </div>
+        )}
+      </section>
+
       {/* Auto-Scanner Control Strip */}
       <section className="glass-elevated flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -231,20 +311,22 @@ export function DashboardTab({
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-slate-100">
               {isScanning
-                ? `در حال تحلیل ۱۲ فکتوره ${settings.watchlist.length} ارز...`
+                ? `در حال تحلیل ۱۶ فکتوره APEX روی ${settings.watchlist.length} ارز...`
                 : settings.autoScanEnabled
                   ? `اسکن خودکار فعال · بعدی تا ${countdownSec} ثانیه`
                   : 'اسکن خودکار متوقف است'}
             </div>
             <div className="truncate text-[10px] text-slate-400">
               {lastScanAt ? `آخرین: ${formatClock(lastScanAt)}` : 'آماده اسکن'} ·{' '}
+              <button
+                onClick={() => onNavigate('settings')}
+                className="font-semibold text-teal-300 underline decoration-dotted"
+              >
+                {sourceBadgeFa}
+              </button>
               {isDemoAutoAll ? (
-                <span className="font-semibold text-emerald-300">همه سیگنال‌ها خودکار در دمو باز می‌شوند ✓</span>
-              ) : settings.risk.autoExecuteAiSignals ? (
-                <span className="text-emerald-300">ترید خودکار روشن</span>
-              ) : (
-                'تأیید دستی ترید'
-              )}
+                <span className="mr-1 font-semibold text-emerald-300">· دمو نامحدود ✓</span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -383,7 +465,7 @@ export function DashboardTab({
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
             <Sparkles className="h-4 w-4 text-teal-400" />
-            سیگنال‌های تأییدشده ۱۲ فکتوره ({activeSetups.length})
+            سیگنال‌های تأییدشده ۱۶ فکتوره APEX ({activeSetups.length})
           </h2>
           <button
             onClick={() => onNavigate('analyzer')}
@@ -406,7 +488,7 @@ export function DashboardTab({
               در این لحظه سیگنال باکیفیت گرید {settings.risk.minSignalGrade} به بالا (اطمینان ≥ {settings.risk.minConfidence + brain.adaptiveConfidenceBoost}%) شکل نگرفته است.
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              فیلتر سخت‌گیرانه ۱۲ فکتوره (۳ تایم‌فریم + ایچیموکو + شکار نقدینگی + فیبوناچی) از ورودهای کم‌احتمال جلوگیری می‌کند. به محض شکل‌گیری سیگنال قوی، در حالت دمو به‌طور خودکار باز می‌شود. نزدیک‌ترین کاندیدها:
+              فیلتر ۱۶ فکتوره APEX (۳ تایم‌فریم + هرست/آنتروپی + دفتر سفارش + مشتقات OI + آلفای BTC + ایچیموکو + شکار نقدینگی) از ورودهای کم‌احتمال جلوگیری می‌کند. سیگنال‌های امتیاز پایین نیز در دمو با نصف ریسک تست و پایش سایه می‌شوند. نزدیک‌ترین کاندیدها:
             </p>
             <div className="mt-3 space-y-2">
               {rankedAnalyses.slice(0, 3).map((a) => (

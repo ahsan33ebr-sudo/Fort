@@ -70,8 +70,19 @@ export function SignalsTab({
   onSelectSymbol,
 }: SignalsTabProps) {
   const [filter, setFilter] = useState<'open' | 'history'>('open');
-  const openList = signals.filter(isSignalOpen);
-  const closedList = signals.filter((s) => !isSignalOpen(s));
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'ai' | 'channel'>('all');
+
+  const aiCount = signals.filter((s) => s.source === 'ai').length;
+  const chCount = signals.filter((s) => s.source !== 'ai').length;
+  const scoped =
+    sourceFilter === 'all'
+      ? signals
+      : sourceFilter === 'ai'
+        ? signals.filter((s) => s.source === 'ai')
+        : signals.filter((s) => s.source !== 'ai');
+
+  const openList = scoped.filter(isSignalOpen);
+  const closedList = scoped.filter((s) => !isSignalOpen(s));
 
   const wins = closedList.filter((s) => s.status === 'WIN').length;
   const losses = closedList.filter((s) => s.status === 'LOSS').length;
@@ -84,13 +95,47 @@ export function SignalsTab({
 
   return (
     <div className="space-y-4">
+      {/* Source Isolation Filter */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-900/90 p-1.5 text-[11px]">
+        <button
+          onClick={() => setSourceFilter('all')}
+          className={`rounded-xl py-1.5 font-bold transition ${
+            sourceFilter === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          همه ({signals.length})
+        </button>
+        <button
+          onClick={() => setSourceFilter('ai')}
+          className={`rounded-xl py-1.5 font-bold transition ${
+            sourceFilter === 'ai' ? 'bg-teal-400 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          فقط ربات AI ({aiCount})
+        </button>
+        <button
+          onClick={() => setSourceFilter('channel')}
+          className={`rounded-xl py-1.5 font-bold transition ${
+            sourceFilter === 'channel' ? 'bg-violet-400 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          فقط کانال‌ها ({chCount})
+        </button>
+      </div>
+
       {/* Live Performance Scorecard */}
       <section className="glass-card rounded-2xl p-3">
         <div className="mb-2 flex items-center justify-between text-[10px]">
-          <span className="font-bold text-slate-200">کارنامه واقعی سیگنال‌های صادرشده</span>
+          <span className="font-bold text-slate-200">
+            {sourceFilter === 'ai'
+              ? 'کارنامه خالص ربات Fort AI (جدا از کانال‌ها)'
+              : sourceFilter === 'channel'
+                ? 'کارنامه خالص سیگنال‌های کانال‌ها'
+                : 'کارنامه کل سیگنال‌های ثبت‌شده'}
+          </span>
           {paperAutoAll && (
             <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
-              باز کردن خودکار همه سیگنال‌ها فعال ✓
+              باز کردن خودکار فعال ✓
             </span>
           )}
         </div>
@@ -98,7 +143,7 @@ export function SignalsTab({
           <div className="rounded-xl bg-slate-900/80 p-2">
             <div className="text-[9px] text-slate-400">کل / باز</div>
             <div className="ltr-num text-xs font-extrabold text-white">
-              {signals.length} / {openList.length}
+              {scoped.length} / {openList.length}
             </div>
           </div>
           <div className="rounded-xl bg-slate-900/80 p-2">
@@ -177,7 +222,7 @@ export function SignalsTab({
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
             {filter === 'open'
-              ? 'در حالت دمو به محض پیدا شدن سیگنال باکیفیت توسط موتور ۱۲ فکتوره، ربات به‌طور خودکار آن را باز می‌کند.'
+              ? 'در حالت دمو به محض پیدا شدن سیگنال توسط موتور ۱۶ فکتوره APEX یا دریافت پیام از کانال بله/تلگرام، ربات به‌طور خودکار آن را باز می‌کند.'
               : 'به محض برخورد هر سیگنال به SL یا TP، نتیجه دقیق و درس یادگیری هوش مصنوعی اینجا ثبت می‌شود.'}
           </p>
         </div>
@@ -228,6 +273,16 @@ export function SignalsTab({
                       >
                         {sig.side} {sig.leverage}x
                       </span>
+                      {sig.isLowScoreTest && (
+                        <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                          تست امتیاز پایین ۰.۵x
+                        </span>
+                      )}
+                      {sig.source !== 'ai' && (
+                        <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                          آمار جدا از AI
+                        </span>
+                      )}
                       <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
                         {badge.label}
                       </span>

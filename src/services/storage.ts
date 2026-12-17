@@ -16,7 +16,7 @@ const KEYS = {
   channels: 'fort_ai_channels_v1',
 };
 
-export const CURRENT_SETTINGS_VERSION = 3;
+export const CURRENT_SETTINGS_VERSION = 4;
 
 export const BALE_PACKAGE_ID = 'ir.nasim';
 
@@ -34,6 +34,8 @@ export function createDefaultSettings(): AppSettings {
   return {
     settingsVersion: CURRENT_SETTINGS_VERSION,
     executionMode: 'paper',
+    paperTradeSource: 'both',
+    liveTradeSource: 'off',
     exchange: 'toobit',
     marketType: 'futures',
     dataSourceMode: 'auto',
@@ -57,7 +59,9 @@ export function createDefaultSettings(): AppSettings {
       trailingAfterTp1: false,
       autoExecuteAiSignals: true,
       paperOpenAllSignals: true,
-      autoExecuteChannelSignals: false,
+      paperOpenLowScore: true,
+      autoExecuteChannelSignals: true,
+      channelOpenAllWithoutFilter: true,
       minChannelAiScore: 68,
       feeRatePct: 0.05,
       slippagePct: 0.02,
@@ -170,6 +174,28 @@ export async function loadPersistedState(): Promise<{
           ];
         }
       }
+      // Migrate v3 installs: enable separate AI/channel tracking, open-all channels in demo, and low-score test
+      if (prevVersion < 4) {
+        const hadAi = parsed.risk?.autoExecuteAiSignals ?? true;
+        const hadCh = parsed.risk?.autoExecuteChannelSignals ?? false;
+        settings.paperTradeSource = 'both';
+        settings.liveTradeSource =
+          settings.executionMode === 'live'
+            ? hadAi && hadCh
+              ? 'both'
+              : hadAi
+                ? 'ai_only'
+                : hadCh
+                  ? 'channel_only'
+                  : 'off'
+            : 'off';
+        settings.risk.paperOpenLowScore = parsed.risk?.paperOpenLowScore ?? true;
+        settings.risk.channelOpenAllWithoutFilter = parsed.risk?.channelOpenAllWithoutFilter ?? true;
+        if (settings.executionMode === 'paper') {
+          settings.risk.autoExecuteAiSignals = true;
+          settings.risk.autoExecuteChannelSignals = true;
+        }
+      }
     }
   } catch {
     settings = defaults;
@@ -189,7 +215,7 @@ export async function loadPersistedState(): Promise<{
     const rawSignals = await readRaw(KEYS.signals);
     if (rawSignals) {
       const parsed = JSON.parse(rawSignals);
-      if (Array.isArray(parsed)) signals = parsed.slice(0, 250);
+      if (Array.isArray(parsed)) signals = parsed.slice(0, 400);
     }
   } catch {
     signals = [];
@@ -217,7 +243,7 @@ export async function saveBrain(brain: AIBrainState): Promise<void> {
 }
 
 export async function saveSignals(signals: TrackedSignal[]): Promise<void> {
-  await writeRaw(KEYS.signals, JSON.stringify(signals.slice(0, 250)));
+  await writeRaw(KEYS.signals, JSON.stringify(signals.slice(0, 400)));
 }
 
 export async function saveChannelStats(stats: Record<string, ChannelStats>): Promise<void> {

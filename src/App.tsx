@@ -25,10 +25,18 @@ import {
   type TickerInfo,
   type Timeframe,
   type TrackedSignal,
+  type TradeExecutionSource,
 } from './types/trading';
 import { analyzeMarket, getHigherTimeframe, getMacroTimeframe } from './engine/analyzer';
+import { computeCrossAssetContext, computeMarketBreadth } from './engine/apexMicrostructure';
 import { runWalkForwardBacktest } from './engine/backtester';
-import { createInitialBrain, learnFromClosedSignal } from './engine/learner';
+import {
+  computeDynamicRiskMultiplier,
+  createInitialBrain,
+  enqueueShadowSetup,
+  evaluateShadowSetups,
+  learnFromClosedSignal,
+} from './engine/learner';
 import { parseChannelSignal, verifyChannelSignal } from './engine/signalParser';
 import {
   closeSignalManually,
@@ -42,7 +50,9 @@ import {
   buildTickerFromCandles,
   clearExchangeCooldowns,
   fetchCandles,
+  fetchDerivativesSnapshot,
   fetchFundingRate,
+  fetchOrderBookSnapshot,
   mapWithConcurrency,
   normalizeUserSymbolInput,
   validateAndLookupSymbol,
@@ -81,6 +91,20 @@ type TabId = 'dashboard' | 'analyzer' | 'signals' | 'channels' | 'brain' | 'sett
 export type AddCoinOutcome =
   | { ok: true; symbol: string; messageFa: string }
   | { ok: false; messageFa: string };
+
+export function getActiveTradeSource(s: AppSettings): TradeExecutionSource {
+  return s.executionMode === 'paper' ? s.paperTradeSource : s.liveTradeSource;
+}
+
+export function shouldAutoOpenAi(s: AppSettings): boolean {
+  const src = getActiveTradeSource(s);
+  return src === 'ai_only' || src === 'both';
+}
+
+export function shouldAutoOpenChannel(s: AppSettings): boolean {
+  const src = getActiveTradeSource(s);
+  return src === 'channel_only' || src === 'both';
+}
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -154,42 +178,68 @@ export function App() {
     }, 3800);
   }, []);
 
-  // Computed portfolio metrics
-  const { realizedPnlUsdt, unrealizedPnlUsdt, equityUsdt, dailyLossPct } = useMemo(() => {
-    let realized = 0;
-    let unrealized = 0;
-    let dailyPnl = 0;
+  // STRICTLY separated portfolio metrics: Fort AI (source === 'ai') vs External Channels (source !== 'ai')
+  const {
+    realizedPnlUsdt,
+    unrealizedPnlUsdt,
+    equityUsdt,
+    dailyLossPct,
+    channelRealizedPnlUsdt,
+    channelUnrealizedPnlUsdt,
+    channelEquityUsdt,
+  } = useMemo(() => {
+    let aiRealized = 0;
+    let aiUnrealized = 0;
+    let aiDailyPnl = 0;
+    let chRealized = 0;
+    let chUnrealized = 0;
     const dayAgo = Date.now() - 24 * 3600 * 1000;
 
     for (const s of signals) {
       if (s.executionMode !== 'paper') continue;
+      const isAi = s.source === 'ai';
       if (isSignalOpen(s)) {
-        realized += s.realizedPnlUsdt;
-        unrealized += s.unrealizedPnlUsdt;
+        if (isAi) {
+          aiRealized += s.realizedPnlUsdt;
+          aiUnrealized += s.unrealizedPnlUsdt;
+        } else {
+          chRealized += s.realizedPnlUsdt;
+          chUnrealized += s.unrealizedPnlUsdt;
+        }
       } else if (s.status === 'WIN' || s.status === 'LOSS') {
-        realized += s.totalPnlUsdt;
-        if ((s.closedAt ?? s.createdAt) >= dayAgo) dailyPnl += s.totalPnlUsdt;
+        if (isAi) {
+          aiRealized += s.totalPnlUsdt;
+          if ((s.closedAt ?? s.createdAt) >= dayAgo) aiDailyPnl += s.totalPnlUsdt;
+        } else {
+          chRealized += s.totalPnlUsdt;
+        }
       }
     }
-    const equity = Math.max(0, settings.paperInitialBalance + realized + unrealized);
+    const aiEquity = Math.max(0, settings.paperInitialBalance + aiRealized + aiUnrealized);
+    const chEquity = Math.max(0, settings.paperInitialBalance + chRealized + chUnrealized);
     const lossPct =
-      dailyPnl < 0 && settings.paperInitialBalance > 0
-        ? (Math.abs(dailyPnl) / settings.paperInitialBalance) * 100
+      aiDailyPnl < 0 && settings.paperInitialBalance > 0
+        ? (Math.abs(aiDailyPnl) / settings.paperInitialBalance) * 100
         : 0;
     return {
-      realizedPnlUsdt: realized,
-      unrealizedPnlUsdt: unrealized,
-      equityUsdt: equity,
+      realizedPnlUsdt: aiRealized,
+      unrealizedPnlUsdt: aiUnrealized,
+      equityUsdt: aiEquity,
       dailyLossPct: lossPct,
+      channelRealizedPnlUsdt: chRealized,
+      channelUnrealizedPnlUsdt: chUnrealized,
+      channelEquityUsdt: chEquity,
     };
   }, [signals, settings.paperInitialBalance]);
 
   const equityRef = useRef(equityUsdt);
+  const channelEquityRef = useRef(channelEquityUsdt);
   const dailyLossRef = useRef(dailyLossPct);
   useEffect(() => {
     equityRef.current = equityUsdt;
+    channelEquityRef.current = channelEquityUsdt;
     dailyLossRef.current = dailyLossPct;
-  }, [equityUsdt, dailyLossPct]);
+  }, [equityUsdt, channelEquityUsdt, dailyLossPct]);
 
   const lessonsById = useMemo(() => {
     const map: Record<string, LearningLesson> = {};
@@ -201,6 +251,10 @@ export function App() {
     if (!sig.channelName || sig.source === 'ai') return;
     if (sig.status !== 'WIN' && sig.status !== 'LOSS') return;
     const chName = sig.channelName;
+    const isWin = sig.status === 'WIN';
+    const aiApproved =
+      sig.channelVerification !== undefined && sig.channelVerification.verdict !== 'REJECT';
+    const hasAiVerdict = sig.channelVerification !== undefined;
     setChannelStats((prev) => {
       const cur: ChannelStats = prev[chName] ?? {
         name: chName,
@@ -209,8 +263,16 @@ export function App() {
         losses: 0,
         totalR: 0,
         totalPnlUsdt: 0,
+        grossProfitUsdt: 0,
+        grossLossUsdt: 0,
         approvedCount: 0,
         rejectedCount: 0,
+        aiApprovedWins: 0,
+        aiApprovedLosses: 0,
+        aiApprovedR: 0,
+        aiRejectedWins: 0,
+        aiRejectedLosses: 0,
+        aiRejectedR: 0,
         lastSignalAt: Date.now(),
       };
       return {
@@ -218,10 +280,26 @@ export function App() {
         [chName]: {
           ...cur,
           total: cur.total + 1,
-          wins: cur.wins + (sig.status === 'WIN' ? 1 : 0),
-          losses: cur.losses + (sig.status === 'LOSS' ? 1 : 0),
+          wins: cur.wins + (isWin ? 1 : 0),
+          losses: cur.losses + (isWin ? 0 : 1),
           totalR: Number((cur.totalR + sig.rMultiple).toFixed(2)),
           totalPnlUsdt: Number((cur.totalPnlUsdt + sig.totalPnlUsdt).toFixed(2)),
+          grossProfitUsdt: Number(
+            ((cur.grossProfitUsdt ?? 0) + (sig.totalPnlUsdt > 0 ? sig.totalPnlUsdt : 0)).toFixed(2)
+          ),
+          grossLossUsdt: Number(
+            ((cur.grossLossUsdt ?? 0) + (sig.totalPnlUsdt < 0 ? Math.abs(sig.totalPnlUsdt) : 0)).toFixed(2)
+          ),
+          aiApprovedWins: (cur.aiApprovedWins ?? 0) + (hasAiVerdict && aiApproved && isWin ? 1 : 0),
+          aiApprovedLosses: (cur.aiApprovedLosses ?? 0) + (hasAiVerdict && aiApproved && !isWin ? 1 : 0),
+          aiApprovedR: Number(
+            ((cur.aiApprovedR ?? 0) + (hasAiVerdict && aiApproved ? sig.rMultiple : 0)).toFixed(2)
+          ),
+          aiRejectedWins: (cur.aiRejectedWins ?? 0) + (hasAiVerdict && !aiApproved && isWin ? 1 : 0),
+          aiRejectedLosses: (cur.aiRejectedLosses ?? 0) + (hasAiVerdict && !aiApproved && !isWin ? 1 : 0),
+          aiRejectedR: Number(
+            ((cur.aiRejectedR ?? 0) + (hasAiVerdict && !aiApproved ? sig.rMultiple : 0)).toFixed(2)
+          ),
           lastSignalAt: Date.now(),
         },
       };
@@ -255,7 +333,12 @@ export function App() {
 
   // Open signal from AI analysis (manual or auto-execute)
   const openSignalFromAnalysis = useCallback(
-    async (analysis: AnalysisResult, sideOverride?: 'LONG' | 'SHORT', isAuto = false) => {
+    async (
+      analysis: AnalysisResult,
+      sideOverride?: 'LONG' | 'SHORT',
+      isAuto = false,
+      isLowScoreTest = false
+    ) => {
       const curSettings = settingsRef.current;
       const curSignals = signalsRef.current;
       const openList = curSignals.filter(isSignalOpen);
@@ -263,28 +346,38 @@ export function App() {
       const side: 'LONG' | 'SHORT' =
         sideOverride ?? (analysis.side === 'NEUTRAL' ? analysis.candidateSide : analysis.side);
 
-      if (openList.some((s) => s.symbol === analysis.symbol)) {
-        if (!isAuto) showToast(`روی ${analysis.symbol} یک معامله فعال وجود دارد.`, 'error');
+      // In Demo, Fort AI and external channels can hold the same coin simultaneously for fair comparison;
+      // in Live exchange mode, enforce strict 1 open position per symbol across all sources.
+      const dupOpen = isPaper
+        ? openList.some((s) => s.source === 'ai' && s.symbol === analysis.symbol)
+        : openList.some((s) => s.symbol === analysis.symbol);
+      if (dupOpen) {
+        if (!isAuto) showToast(`روی ${analysis.symbol} یک معامله فعال ربات وجود دارد.`, 'error');
         return;
       }
 
-      // Avoid auto-reopening on the exact same candle if a signal on this (symbol, side) already ran
+      // Avoid auto-reopening on the exact same candle if an AI signal on this (symbol, side) already ran
       if (
         isAuto &&
         curSignals.some(
-          (s) => s.symbol === analysis.symbol && s.side === side && s.entryBarTime === analysis.barTime
+          (s) =>
+            s.source === 'ai' &&
+            s.symbol === analysis.symbol &&
+            s.side === side &&
+            s.entryBarTime === analysis.barTime
         )
       ) {
         return;
       }
 
       const bypassDemoLimits = isPaper && curSettings.risk.paperOpenAllSignals;
+      const aiOpenCount = openList.filter((s) => (isPaper ? s.source === 'ai' : true)).length;
       const gate = validatePreTradeSafety({
         side,
         entry: analysis.entry,
         stopLoss: analysis.stopLoss,
         takeProfits: analysis.takeProfits,
-        openCount: openList.length,
+        openCount: aiOpenCount,
         dailyLossPct: dailyLossRef.current,
         risk: curSettings.risk,
         marketType: curSettings.marketType,
@@ -301,6 +394,7 @@ export function App() {
       const sizingBalance = isPaper
         ? Math.max(curSettings.paperInitialBalance, equityRef.current)
         : Math.max(equityRef.current, 100);
+      const riskMultiplier = computeDynamicRiskMultiplier(analysis, brainRef.current, isLowScoreTest);
 
       const candidate = createSignalFromAnalysis({
         analysis,
@@ -308,6 +402,8 @@ export function App() {
         balanceUsdt: sizingBalance,
         risk: curSettings.risk,
         executionMode: curSettings.executionMode,
+        riskMultiplier,
+        isLowScoreTest,
       });
 
       if (!isPaper) {
@@ -342,7 +438,8 @@ export function App() {
       });
 
       const srcTag = PROVIDER_LABEL[analysis.source];
-      const msg = `${isAuto ? 'ورود خودکار ' : ''}${candidate.symbol} (${candidate.side} · گرید ${analysis.grade}) در ${formatPrice(candidate.entry)} [${srcTag}] · SL: ${formatPrice(candidate.initialStopLoss)} · TP1: ${formatPrice(candidate.takeProfits[0])}`;
+      const testTag = isLowScoreTest ? ' [تست امتیاز پایین ۰.۵x]' : '';
+      const msg = `${isAuto ? 'ورود خودکار ' : ''}${candidate.symbol} (${candidate.side} · گرید ${analysis.grade}${testTag}) در ${formatPrice(candidate.entry)} [${srcTag}] · SL: ${formatPrice(candidate.initialStopLoss)} · TP1: ${formatPrice(candidate.takeProfits[0])}`;
       pushLog('success', msg);
       if (!isAuto) showToast(`سیگنال ${candidate.symbol} باز شد و در حال پایش SL/TP است.`, 'success');
       if (curSettings.alertsEnabled) {
@@ -429,10 +526,22 @@ export function App() {
         verification.verdict !== 'REJECT' && verification.score >= curSettings.risk.minChannelAiScore;
       recordChannelDecision(parsed.channelName, approved);
 
-      if (autoMode && (!curSettings.risk.autoExecuteChannelSignals || !approved)) {
+      const isPaper = curSettings.executionMode === 'paper';
+      const channelSourceAllowed = shouldAutoOpenChannel(curSettings);
+      const bypassAiFilter = curSettings.risk.channelOpenAllWithoutFilter;
+
+      if (autoMode && !channelSourceAllowed) {
+        pushLog(
+          'info',
+          `سیگنال کانال «${parsed.channelName}» (${parsed.symbol} ${parsed.side}) ثبت شد ولی در حالت ${isPaper ? 'دمو' : 'زنده'} اجرای خودکار کانال‌ها خاموش است (امتیاز AI=${verification.score}).`
+        );
+        return;
+      }
+
+      if (autoMode && !approved && !bypassAiFilter) {
         pushLog(
           'warning',
-          `سیگنال کانال «${parsed.channelName}» (${parsed.symbol} ${parsed.side}) امتیاز AI=${verification.score} گرفت — ${verification.verdictLabelFa}`
+          `سیگنال کانال «${parsed.channelName}» (${parsed.symbol} ${parsed.side}) توسط AI رد شد (امتیاز ${verification.score}) — ${verification.verdictLabelFa}`
         );
         if (curSettings.alertsEnabled) {
           sendAlertNotification(
@@ -444,19 +553,30 @@ export function App() {
       }
 
       const openList = signalsRef.current.filter(isSignalOpen);
-      if (openList.some((s) => s.symbol === parsed.symbol)) {
-        if (!autoMode) showToast(`معامله باز روی ${parsed.symbol} از قبل فعال است.`, 'error');
+      // In Demo, allow AI and EACH channel to hold the same coin simultaneously so results compare cleanly!
+      const dupOpen = isPaper
+        ? openList.some(
+            (s) =>
+              s.source !== 'ai' &&
+              s.channelName === parsed.channelName &&
+              s.symbol === parsed.symbol
+          )
+        : openList.some((s) => s.symbol === parsed.symbol);
+      if (dupOpen) {
+        if (!autoMode) showToast(`معامله باز روی ${parsed.symbol} برای این کانال از قبل فعال است.`, 'error');
         return;
       }
 
-      const isPaper = curSettings.executionMode === 'paper';
+      const sizingBalance = isPaper
+        ? Math.max(curSettings.paperInitialBalance, channelEquityRef.current)
+        : Math.max(equityRef.current, 100);
       const candidate = createSignalFromChannel({
         parsed,
         marketPrice,
         timeframe: curSettings.timeframe,
         analysis,
         verification,
-        balanceUsdt: Math.max(equityRef.current, 100),
+        balanceUsdt: sizingBalance,
         risk: curSettings.risk,
         executionMode: curSettings.executionMode,
       });
@@ -466,12 +586,12 @@ export function App() {
         entry: candidate.entry,
         stopLoss: candidate.initialStopLoss,
         takeProfits: candidate.takeProfits,
-        openCount: openList.length,
-        dailyLossPct: dailyLossRef.current,
+        openCount: openList.filter((s) => (isPaper ? s.source !== 'ai' : true)).length,
+        dailyLossPct: isPaper ? 0 : dailyLossRef.current,
         risk: curSettings.risk,
         marketType: curSettings.marketType,
         isLive: !isPaper,
-        bypassDemoLimits: isPaper && curSettings.risk.paperOpenAllSignals,
+        bypassDemoLimits: isPaper,
       });
       if (!gate.allowed) {
         if (!autoMode) showToast(gate.reasonFa ?? 'محدودیت مدیریت ریسک', 'error');
@@ -544,8 +664,9 @@ export function App() {
         if (first) seenNotifKeysRef.current.delete(first);
       }
 
-      const fallbackTitle = ev.packageName === BALE_PACKAGE_ID ? 'کانال بله' : 'اعلان اندروید';
-      const parsed = parseChannelSignal(combined, ev.title || fallbackTitle, 'notification');
+      const isBale = ev.packageName === BALE_PACKAGE_ID;
+      const fallbackTitle = isBale ? 'کانال بله' : 'اعلان اندروید';
+      const parsed = parseChannelSignal(combined, ev.title || fallbackTitle, isBale ? 'bale' : 'notification');
       if (parsed) {
         await handleChannelSignal(parsed, true);
       }
@@ -640,7 +761,7 @@ export function App() {
         };
       }
 
-      const [htfRes, macroRes, fundingRate] = await Promise.all([
+      const [htfRes, macroRes, fundingRate, orderBook] = await Promise.all([
         fetchCandles({
           symbol: sym,
           timeframe: htf,
@@ -662,7 +783,15 @@ export function App() {
         primary.marketTypeUsed === 'futures' && primary.source !== 'simulated'
           ? fetchFundingRate(sym, primary.source)
           : Promise.resolve(undefined),
+        primary.source !== 'simulated'
+          ? fetchOrderBookSnapshot(sym, primary.source, primary.marketTypeUsed)
+          : Promise.resolve(undefined),
       ]);
+
+      const derivatives =
+        primary.marketTypeUsed === 'futures' && primary.source !== 'simulated'
+          ? await fetchDerivativesSnapshot(sym, primary.source, fundingRate)
+          : undefined;
 
       const htfCandles = htfRes?.candles && htfRes.candles.length >= 50 ? htfRes.candles : undefined;
       const macroCandles =
@@ -681,6 +810,16 @@ export function App() {
         fundingRate
       );
 
+      const btcCandles = candlesRef.current['BTCUSDT'];
+      const breadth = computeMarketBreadth(candlesRef.current);
+      const crossAsset = computeCrossAssetContext({
+        symbol: sym,
+        candles: primary.candles,
+        btcCandles,
+        breadthBullPct: breadth.breadthBullPct,
+        dispersionPct: breadth.dispersionPct,
+      });
+
       const analysis = analyzeMarket({
         symbol: sym,
         timeframe: tf,
@@ -690,6 +829,9 @@ export function App() {
         source: primary.source,
         marketTypeUsed: primary.marketTypeUsed,
         fundingRate,
+        orderBook,
+        derivatives,
+        crossAsset,
         brain: curBrain,
         minConfidence: curSettings.risk.minConfidence,
         minRiskReward: curSettings.risk.minRiskReward,
@@ -700,9 +842,13 @@ export function App() {
         symbol: sym,
         ok: true as const,
         source: primary.source,
+        marketTypeUsed: primary.marketTypeUsed,
         candles: primary.candles,
         htfCandles,
         macroCandles,
+        fundingRate,
+        orderBook,
+        derivatives,
         ticker,
         analysis,
         lastBar: primary.candles[primary.candles.length - 1],
@@ -754,6 +900,38 @@ export function App() {
           freshBars[r.symbol] = r.lastBar;
         }
 
+        // Re-run APEX cross-asset pass with full fresh batch (fresh BTCUSDT + full watchlist breadth)
+        const freshBreadth = computeMarketBreadth(nextCandles);
+        const freshBtc = nextCandles['BTCUSDT'];
+        for (const r of results) {
+          if (!r || !r.ok) continue;
+          const xa = computeCrossAssetContext({
+            symbol: r.symbol,
+            candles: r.candles,
+            btcCandles: freshBtc,
+            breadthBullPct: freshBreadth.breadthBullPct,
+            dispersionPct: freshBreadth.dispersionPct,
+          });
+          const refreshed = analyzeMarket({
+            symbol: r.symbol,
+            timeframe: curSettings.timeframe,
+            candles: r.candles,
+            htfCandles: r.htfCandles,
+            macroCandles: r.macroCandles,
+            source: r.source,
+            marketTypeUsed: r.marketTypeUsed,
+            fundingRate: r.fundingRate,
+            orderBook: r.orderBook,
+            derivatives: r.derivatives,
+            crossAsset: xa,
+            brain: brainRef.current,
+            minConfidence: curSettings.risk.minConfidence,
+            minRiskReward: curSettings.risk.minRiskReward,
+            minSignalGrade: curSettings.risk.minSignalGrade,
+          });
+          if (refreshed) nextAnalyses[r.symbol] = refreshed;
+        }
+
         setCandlesBySymbol(nextCandles);
         candlesRef.current = nextCandles;
         setTickers((prev) => ({ ...prev, ...nextTickers }));
@@ -764,9 +942,12 @@ export function App() {
         setCountdownSec(curSettings.scanIntervalSec);
 
         // Evaluate open signals against latest real candle high/low/close
+        // CRITICAL: Only learn into Fort AI brain & stats from source === 'ai'!
+        // External channel trades are tracked strictly separately in channelStats.
         let updatedBrain = brainRef.current;
         let brainChanged = false;
-        const newlyClosed: TrackedSignal[] = [];
+        const newlyClosedAi: TrackedSignal[] = [];
+        const newlyClosedChannel: TrackedSignal[] = [];
 
         const evaluatedSignals = signalsRef.current.map((sig) => {
           if (!isSignalOpen(sig)) return sig;
@@ -795,16 +976,22 @@ export function App() {
             !step.signal.learned &&
             (step.signal.status === 'WIN' || step.signal.status === 'LOSS')
           ) {
-            const learned = learnFromClosedSignal(updatedBrain, step.signal);
-            updatedBrain = learned.brain;
-            brainChanged = true;
-            const finished: TrackedSignal = {
-              ...step.signal,
-              learned: true,
-              lessonId: learned.lesson.id,
-            };
-            newlyClosed.push(finished);
-            return finished;
+            if (step.signal.source === 'ai') {
+              const learned = learnFromClosedSignal(updatedBrain, step.signal);
+              updatedBrain = learned.brain;
+              brainChanged = true;
+              const finished: TrackedSignal = {
+                ...step.signal,
+                learned: true,
+                lessonId: learned.lesson.id,
+              };
+              newlyClosedAi.push(finished);
+              return finished;
+            }
+            // External channel signal: mark processed without touching AI brain!
+            const finishedCh: TrackedSignal = { ...step.signal, learned: true };
+            newlyClosedChannel.push(finishedCh);
+            return finishedCh;
           }
           return step.signal;
         });
@@ -814,11 +1001,34 @@ export function App() {
           signalsRef.current = evaluatedSignals;
         }
 
+        // Evaluate counterfactual shadow setups (skipped / low-score candidates)
+        const shadowRes = evaluateShadowSetups(updatedBrain, freshBars, Date.now());
+        if (shadowRes.resolvedCount > 0 || shadowRes.brain !== updatedBrain) {
+          updatedBrain = shadowRes.brain;
+          brainChanged = true;
+          if (shadowRes.resolvedCount > 0) {
+            pushLog(
+              'info',
+              `پایش سایه: ${shadowRes.resolvedCount} سیگنال ردشده بسته شد (${shadowRes.missedWins} برد ازدست‌رفته / ${shadowRes.avoidedLosses} ضرر جلوگیری‌شده).`
+            );
+          }
+        }
+
+        if (newlyClosedChannel.length > 0) {
+          for (const closedCh of newlyClosedChannel) {
+            updateChannelRecordOnClose(closedCh);
+            const isWin = closedCh.status === 'WIN';
+            pushLog(
+              isWin ? 'success' : 'warning',
+              `نتیجه کانال «${closedCh.channelName ?? 'کانال'}» روی ${closedCh.symbol}: ${formatUsdt(closedCh.totalPnlUsdt, true)} (${formatR(closedCh.rMultiple)}) — در آمار AI محاسبه نشد.`
+            );
+          }
+        }
+
         if (brainChanged) {
           setBrain(updatedBrain);
           brainRef.current = updatedBrain;
-          for (const closed of newlyClosed) {
-            updateChannelRecordOnClose(closed);
+          for (const closed of newlyClosedAi) {
             const isWin = closed.status === 'WIN';
             pushLog(
               isWin ? 'success' : 'warning',
@@ -833,21 +1043,64 @@ export function App() {
           }
         }
 
-        // Auto-execute new strong AI signals:
-        // In Demo mode with paperOpenAllSignals=true, opens EVERY valid AI signal with NO cap!
-        if (curSettings.risk.autoExecuteAiSignals) {
-          const isPaper = curSettings.executionMode === 'paper';
-          const openAllDemo = isPaper && curSettings.risk.paperOpenAllSignals;
-          const strongSetups = Object.values(nextAnalyses)
-            .filter((a) => a.side !== 'NEUTRAL' && curSettings.watchlist.includes(a.symbol))
+        // Auto-execute new strong AI signals + optional low-score exploration in Demo + shadow queue
+        const aiAllowed = shouldAutoOpenAi(curSettings);
+        const isPaper = curSettings.executionMode === 'paper';
+        const openAllDemo = isPaper && curSettings.risk.paperOpenAllSignals;
+        const watchAnalyses = Object.values(nextAnalyses).filter((a) =>
+          curSettings.watchlist.includes(a.symbol)
+        );
+
+        if (aiAllowed) {
+          const strongSetups = watchAnalyses
+            .filter((a) => a.side !== 'NEUTRAL')
             .sort((a, b) => b.confidence - a.confidence);
 
           for (const setup of strongSetups) {
-            const openNow = signalsRef.current.filter(isSignalOpen);
+            const openNow = signalsRef.current.filter((s) => isSignalOpen(s) && (isPaper ? s.source === 'ai' : true));
             if (!openAllDemo && openNow.length >= curSettings.risk.maxOpenTrades) break;
             if (openNow.some((s) => s.symbol === setup.symbol)) continue;
-            await openSignalFromAnalysis(setup, undefined, true);
+            await openSignalFromAnalysis(setup, undefined, true, setup.grade === 'C');
           }
+
+          // Low-score exploration in Demo (0.5x risk) so user sees whether low-score setups also profit!
+          if (isPaper && curSettings.risk.paperOpenLowScore) {
+            const lowSetups = watchAnalyses
+              .filter(
+                (a) =>
+                  a.side === 'NEUTRAL' &&
+                  Math.abs(a.rawScore) >= 0.16 &&
+                  a.riskRewardTP2 >= 1.2 &&
+                  a.confidence >= 40
+              )
+              .sort((a, b) => Math.abs(b.rawScore) - Math.abs(a.rawScore));
+
+            for (const setup of lowSetups) {
+              const openAi = signalsRef.current.filter((s) => isSignalOpen(s) && s.source === 'ai');
+              if (openAi.some((s) => s.symbol === setup.symbol)) continue;
+              await openSignalFromAnalysis(setup, setup.candidateSide, true, true);
+            }
+          }
+        }
+
+        // Enqueue any remaining skipped directional setups into counterfactual shadow tracker
+        let shadowBrain = brainRef.current;
+        let shadowAdded = false;
+        for (const a of watchAnalyses) {
+          if (a.side !== 'NEUTRAL') continue;
+          const alreadyOpenByAi = signalsRef.current.some(
+            (s) => isSignalOpen(s) && s.source === 'ai' && s.symbol === a.symbol
+          );
+          if (alreadyOpenByAi) continue;
+          const nextSh = enqueueShadowSetup(shadowBrain, a, Date.now());
+          if (nextSh !== shadowBrain) {
+            shadowBrain = nextSh;
+            shadowAdded = true;
+          }
+        }
+        if (shadowAdded) {
+          setBrain(shadowBrain);
+          brainRef.current = shadowBrain;
         }
 
         // Poll Telegram, Bale & pending Android notifications
@@ -956,8 +1209,8 @@ export function App() {
             const analysis = r.analysis;
             setAnalyses((prev) => ({ ...prev, [r.symbol]: analysis }));
             // Auto-open in demo/live if autoExecuteAiSignals is on and setup is valid
-            if (analysis.side !== 'NEUTRAL' && settingsRef.current.risk.autoExecuteAiSignals) {
-              await openSignalFromAnalysis(analysis, undefined, true);
+            if (analysis.side !== 'NEUTRAL' && shouldAutoOpenAi(settingsRef.current)) {
+              await openSignalFromAnalysis(analysis, undefined, true, analysis.grade === 'C');
             }
           }
         })
@@ -987,9 +1240,9 @@ export function App() {
       setHydrated(true);
       pushLog(
         'info',
-        `Fort AI v1.2 آماده شد · موتور ۱۲ فکتوره (نسل v${data.brain.generation})${
-          data.settings.executionMode === 'paper' && data.settings.risk.autoExecuteAiSignals
-            ? ' · ترید خودکار دمو روشن است'
+        `Fort AI v1.3 APEX آماده شد · موتور اختصاصی ۱۶ فکتوره (نسل v${data.brain.generation})${
+          shouldAutoOpenAi(data.settings) || shouldAutoOpenChannel(data.settings)
+            ? ` · حالت ${data.settings.executionMode === 'paper' ? 'دمو' : 'زنده'} (${getActiveTradeSource(data.settings)})`
             : ''
         }`
       );
@@ -1106,15 +1359,23 @@ export function App() {
       let finalSig = res.signal;
 
       if (res.justClosed && !finalSig.learned && (finalSig.status === 'WIN' || finalSig.status === 'LOSS')) {
-        const learned = learnFromClosedSignal(brainRef.current, finalSig);
-        setBrain(learned.brain);
-        brainRef.current = learned.brain;
-        finalSig = { ...finalSig, learned: true, lessonId: learned.lesson.id };
-        updateChannelRecordOnClose(finalSig);
-        pushLog(
-          finalSig.status === 'WIN' ? 'success' : 'warning',
-          `بسته‌شدن دستی ${finalSig.symbol}: ${formatUsdt(finalSig.totalPnlUsdt, true)} (${formatR(finalSig.rMultiple)}) · AI یاد گرفت`
-        );
+        if (finalSig.source === 'ai') {
+          const learned = learnFromClosedSignal(brainRef.current, finalSig);
+          setBrain(learned.brain);
+          brainRef.current = learned.brain;
+          finalSig = { ...finalSig, learned: true, lessonId: learned.lesson.id };
+          pushLog(
+            finalSig.status === 'WIN' ? 'success' : 'warning',
+            `بسته‌شدن دستی ${finalSig.symbol}: ${formatUsdt(finalSig.totalPnlUsdt, true)} (${formatR(finalSig.rMultiple)}) · AI یاد گرفت`
+          );
+        } else {
+          finalSig = { ...finalSig, learned: true };
+          updateChannelRecordOnClose(finalSig);
+          pushLog(
+            finalSig.status === 'WIN' ? 'success' : 'warning',
+            `بسته‌شدن معامله کانال «${finalSig.channelName ?? 'کانال'}» (${finalSig.symbol}): ${formatUsdt(finalSig.totalPnlUsdt, true)} — جدا از آمار AI ثبت شد.`
+          );
+        }
       } else {
         pushLog('info', `سفارش ${finalSig.symbol} لغو شد.`);
       }
@@ -1267,7 +1528,7 @@ export function App() {
               </div>
               <div className="flex items-center gap-1 text-[9px] text-slate-400">
                 <Shield className="h-2.5 w-2.5 text-teal-400" />
-                <span>تحلیلگر ۱۲ فکتوره خودآموز</span>
+                <span>موتور اختصاصی ۱۶ فکتوره APEX</span>
               </div>
             </div>
           </div>
@@ -1343,6 +1604,9 @@ export function App() {
             equityUsdt={equityUsdt}
             unrealizedPnlUsdt={unrealizedPnlUsdt}
             realizedPnlUsdt={realizedPnlUsdt}
+            channelRealizedPnlUsdt={channelRealizedPnlUsdt}
+            channelUnrealizedPnlUsdt={channelUnrealizedPnlUsdt}
+            channelStats={channelStats}
             tickers={tickers}
             analyses={analyses}
             fetchErrors={fetchErrors}
@@ -1376,7 +1640,7 @@ export function App() {
             priceError={fetchErrors[selectedSymbol]}
             settings={settings}
             isScanning={isScanning}
-            hasOpenPosition={signals.some((s) => isSignalOpen(s) && s.symbol === selectedSymbol)}
+            hasOpenPosition={signals.some((s) => isSignalOpen(s) && s.source === 'ai' && s.symbol === selectedSymbol)}
             onChangeSymbol={setSelectedSymbol}
             onChangeTimeframe={handleChangeTimeframe}
             onRefresh={() => scanMarket({ forceFresh: true }).catch(() => {})}
@@ -1388,7 +1652,7 @@ export function App() {
           <SignalsTab
             signals={signals}
             lessonsById={lessonsById}
-            paperAutoAll={settings.executionMode === 'paper' && settings.risk.autoExecuteAiSignals && settings.risk.paperOpenAllSignals}
+            paperAutoAll={settings.executionMode === 'paper' && shouldAutoOpenAi(settings) && settings.risk.paperOpenAllSignals}
             onCloseSignal={handleCloseSignal}
             onClearHistory={() => {
               setSignals((prev) => prev.filter(isSignalOpen));
@@ -1404,6 +1668,8 @@ export function App() {
         {activeTab === 'channels' && (
           <ChannelsTab
             settings={settings}
+            brain={brain}
+            signals={signals}
             channelStats={channelStats}
             notifPermissionGranted={notifPermissionGranted}
             onRefreshNotifPermission={() => {

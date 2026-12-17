@@ -13,12 +13,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AIBrainState,
   AppSettings,
   ChannelStats,
   ChannelVerification,
   ParsedChannelSignal,
+  TrackedSignal,
+  TradeExecutionSource,
 } from '../types/trading';
+import { getBrainSummary } from '../engine/learner';
 import { parseChannelSignal } from '../engine/signalParser';
+import { isSignalOpen } from '../engine/tracker';
 import {
   isAndroidNative,
   openNotificationListenerSettings,
@@ -28,6 +33,8 @@ import { formatPrice, formatR, formatUsdt } from '../utils/format';
 
 interface ChannelsTabProps {
   settings: AppSettings;
+  brain: AIBrainState;
+  signals: TrackedSignal[];
   channelStats: Record<string, ChannelStats>;
   notifPermissionGranted: boolean;
   onRefreshNotifPermission: () => void;
@@ -72,6 +79,8 @@ const SAMPLE_SIGNALS = [
 
 export function ChannelsTab({
   settings,
+  brain,
+  signals,
   channelStats,
   notifPermissionGranted,
   onRefreshNotifPermission,
@@ -191,7 +200,7 @@ export function ChannelsTab({
         </div>
 
         <p className="mt-1 text-[11px] text-slate-400">
-          متن سیگنال هر کانالی (بله، تلگرام و...) را اینجا پیست کنید تا Fort AI آن را استخراج کرده، با ۱۲ ماژول تحلیل بررسی کند و تأیید یا رد نماید.
+          متن سیگنال هر کانالی (بله، تلگرام و...) را اینجا پیست کنید تا Fort AI آن را استخراج کرده، با ۱۶ ماژول APEX بررسی کند و تأیید یا رد نماید.
         </p>
 
         {/* Sample quick chips */}
@@ -654,73 +663,199 @@ export function ChannelsTab({
         )}
       </section>
 
-      {/* Auto-execute channel rule toggle */}
-      <section className="glass-elevated flex items-center justify-between gap-3 rounded-2xl p-3.5">
-        <div className="flex items-start gap-2">
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-          <div>
-            <div className="text-xs font-bold text-white">باز کردن خودکار سیگنال‌های کانال تأییدشده</div>
-            <div className="text-[10px] text-slate-400">
-              فقط اگر امتیاز Fort AI حداقل {settings.risk.minChannelAiScore} و SL معتبر باشد اجرا می‌شود.
-            </div>
-          </div>
-        </div>
-        <button
-          onClick={() =>
-            onUpdateSettings((prev) => ({
-              ...prev,
-              risk: { ...prev.risk, autoExecuteChannelSignals: !prev.risk.autoExecuteChannelSignals },
-            }))
+      {/* Auto-execute channel rule toggles */}
+      {(() => {
+        const isPaper = settings.executionMode === 'paper';
+        const curSrc = isPaper ? settings.paperTradeSource : settings.liveTradeSource;
+        const setSrc = (next: TradeExecutionSource) =>
+          onUpdateSettings((prev) => ({
+            ...prev,
+            ...(prev.executionMode === 'paper' ? { paperTradeSource: next } : { liveTradeSource: next }),
+            risk: {
+              ...prev.risk,
+              autoExecuteAiSignals: next === 'ai_only' || next === 'both',
+              autoExecuteChannelSignals: next === 'channel_only' || next === 'both',
+            },
+          }));
+        const aiSum = getBrainSummary(brain);
+        const aiNetPnl = brain.grossProfitUsdt - brain.grossLossUsdt;
+        const aiOpen = signals.filter((s) => isSignalOpen(s) && s.source === 'ai').length;
+        const openByCh: Record<string, number> = {};
+        for (const s of signals) {
+          if (isSignalOpen(s) && s.source !== 'ai' && s.channelName) {
+            openByCh[s.channelName] = (openByCh[s.channelName] ?? 0) + 1;
           }
-          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold ${
-            settings.risk.autoExecuteChannelSignals
-              ? 'bg-emerald-500 text-slate-950'
-              : 'bg-slate-800 text-slate-300'
-          }`}
-        >
-          {settings.risk.autoExecuteChannelSignals ? 'فعال' : 'غیرفعال'}
-        </button>
-      </section>
-
-      {/* 4. Channel Accuracy Leaderboard */}
-      <section className="glass-card rounded-2xl p-4">
-        <h2 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold text-slate-200">
-          <Trophy className="h-4 w-4 text-amber-400" />
-          رتبه‌بندی دقت کانال‌های متصل
-        </h2>
-        {leaderboard.length === 0 ? (
-          <div className="text-[11px] text-slate-400">
-            هنوز سیگنالی از کانال‌ها بسته نشده است. پس از بسته‌شدن، نرخ برد و سود هر کانال جداگانه اینجا ثبت می‌شود.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {leaderboard.map((ch) => {
-              const wr = ch.wins + ch.losses > 0 ? Math.round((ch.wins / (ch.wins + ch.losses)) * 100) : 0;
-              return (
-                <div
-                  key={ch.name}
-                  className="flex items-center justify-between rounded-xl bg-slate-900/75 px-3 py-2 text-xs"
-                >
+        }
+        return (
+          <>
+            <section className="glass-elevated space-y-2.5 rounded-2xl p-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
                   <div>
-                    <div className="font-bold text-white">{ch.name}</div>
+                    <div className="text-xs font-bold text-white">باز کردن همه سیگنال‌های کانال (بدون فیلتر AI)</div>
                     <div className="text-[10px] text-slate-400">
-                      کل: {ch.total} · برد: {ch.wins} · ضرر: {ch.losses} · دقت: {wr}%
-                    </div>
-                  </div>
-                  <div className="text-left">
-                    <div className={`ltr-num font-bold ${ch.totalR >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {formatR(ch.totalR)}
-                    </div>
-                    <div className="ltr-num text-[10px] text-slate-400">
-                      {formatUsdt(ch.totalPnlUsdt, true)}
+                      حتی اگر Fort AI امتیاز پایین بدهد، سیگنال کانال باز و جداگانه پایش می‌شود تا برآیند واقعی کانال مشخص شود (نتیجه در آمار AI حساب نمی‌شود).
                     </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                <button
+                  onClick={() =>
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      risk: {
+                        ...prev.risk,
+                        channelOpenAllWithoutFilter: !prev.risk.channelOpenAllWithoutFilter,
+                      },
+                    }))
+                  }
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold ${
+                    settings.risk.channelOpenAllWithoutFilter
+                      ? 'bg-violet-500 text-white'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {settings.risk.channelOpenAllWithoutFilter ? 'فعال' : 'فقط تأیید AI'}
+                </button>
+              </div>
+
+              <div className="border-t border-slate-800/80 pt-2">
+                <div className="mb-1 text-[10px] font-semibold text-slate-300">
+                  حالت فعلی ({isPaper ? 'دمو' : `زنده روی ${settings.exchange.toUpperCase()}`}) — کدام سیگنال‌ها خودکار باز شوند؟
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-[10px]">
+                  {(
+                    [
+                      ['ai_only', 'فقط AI'],
+                      ['channel_only', 'فقط کانال'],
+                      ['both', 'هر دو'],
+                      ['off', 'خاموش'],
+                    ] as const
+                  ).map(([id, lbl]) => (
+                    <button
+                      key={id}
+                      onClick={() => setSrc(id)}
+                      className={`rounded-lg py-1.5 font-bold transition ${
+                        curSrc === id
+                          ? isPaper
+                            ? 'bg-teal-400 text-slate-950'
+                            : 'bg-rose-500 text-white'
+                          : 'bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* 4. Head-to-Head Comparison: Fort AI vs Every Channel */}
+            <section className="glass-card rounded-2xl p-4">
+              <h2 className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                <Trophy className="h-4 w-4 text-amber-400" />
+                مقایسه Fort AI با هر کانال (آمار کاملاً جداگانه)
+              </h2>
+              <p className="mb-3 text-[10px] text-slate-400">
+                برآیند کانال‌ها هرگز روی امتیاز یا یادگیری ربات اثر نمی‌گذارد.
+              </p>
+
+              {/* Pinned Fort AI Benchmark Row */}
+              <div className="mb-2.5 rounded-xl border border-teal-500/35 bg-teal-500/10 px-3 py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-extrabold text-teal-100">
+                      <span>🤖 ربات Fort AI (معیار)</span>
+                      <span className="ltr-num rounded bg-teal-500/20 px-1.5 py-0.5 text-[9px]">v{brain.generation}</span>
+                    </div>
+                    <div className="text-[10px] text-teal-200/80">
+                      بسته: {aiSum.decided} ({brain.wins} برد / {brain.losses} ضرر) · دقت: {aiSum.decided > 0 ? `${aiSum.winRatePct.toFixed(0)}%` : '—'} · PF: {aiSum.decided > 0 ? aiSum.profitFactor.toFixed(2) : '—'} · باز: {aiOpen}
+                    </div>
+                  </div>
+                  <div className="text-left">
+                    <div className={`ltr-num font-black ${brain.totalR >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {formatR(brain.totalR)}
+                    </div>
+                    <div className="ltr-num text-[10px] text-slate-300">
+                      {formatUsdt(aiNetPnl, true)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {leaderboard.length === 0 ? (
+                <div className="text-[11px] text-slate-400">
+                  هنوز سیگنالی از کانال‌ها بسته نشده است. به محض بسته‌شدن سیگنال‌های کانال بله یا تلگرام، برآیند واقعی و مقایسه با Fort AI اینجا نمایش داده می‌شود.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {leaderboard.map((ch) => {
+                    const decided = ch.wins + ch.losses;
+                    const wr = decided > 0 ? Math.round((ch.wins / decided) * 100) : 0;
+                    const gp = ch.grossProfitUsdt ?? Math.max(0, ch.totalPnlUsdt);
+                    const gl = ch.grossLossUsdt ?? Math.max(0, -ch.totalPnlUsdt);
+                    const pf = gl > 0 ? gp / gl : gp > 0 ? 9.99 : 0;
+                    const chExpR = decided > 0 ? ch.totalR / decided : 0;
+                    const aiExpR = aiSum.decided > 0 ? brain.totalR / aiSum.decided : 0;
+                    const diffR = chExpR - aiExpR;
+                    const canCompare = decided > 0 && aiSum.decided > 0;
+                    const appN = (ch.aiApprovedWins ?? 0) + (ch.aiApprovedLosses ?? 0);
+                    const rejN = (ch.aiRejectedWins ?? 0) + (ch.aiRejectedLosses ?? 0);
+                    return (
+                      <div
+                        key={ch.name}
+                        className="rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-white">{ch.name}</span>
+                              {canCompare && (
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
+                                    diffR > 0.05
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : diffR < -0.05
+                                        ? 'bg-rose-500/20 text-rose-300'
+                                        : 'bg-slate-800 text-slate-300'
+                                  }`}
+                                >
+                                  {diffR > 0.05 ? 'بهتر از AI' : diffR < -0.05 ? 'ضعیف‌تر از AI' : 'برابر با AI'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              بسته: {decided} ({ch.wins} برد / {ch.losses} ضرر) · دقت: {wr}% · PF: {decided > 0 ? pf.toFixed(2) : '—'} · باز: {openByCh[ch.name] ?? 0}
+                            </div>
+                          </div>
+                          <div className="text-left">
+                            <div className={`ltr-num font-bold ${ch.totalR >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                              {formatR(ch.totalR)}
+                            </div>
+                            <div className="ltr-num text-[10px] text-slate-400">
+                              {formatUsdt(ch.totalPnlUsdt, true)}
+                            </div>
+                          </div>
+                        </div>
+                        {(appN > 0 || rejN > 0) && (
+                          <div className="mt-1.5 flex flex-wrap gap-2 border-t border-slate-800/80 pt-1.5 text-[9px]">
+                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-200">
+                              تأییدشده توسط AI: {ch.aiApprovedWins ?? 0} برد / {ch.aiApprovedLosses ?? 0} ضرر ({formatR(ch.aiApprovedR ?? 0)})
+                            </span>
+                            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-200">
+                              ردشده توسط AI: {ch.aiRejectedWins ?? 0} برد / {ch.aiRejectedLosses ?? 0} ضرر ({formatR(ch.aiRejectedR ?? 0)})
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        );
+      })()}
     </div>
   );
 }

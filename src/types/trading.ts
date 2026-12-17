@@ -20,6 +20,27 @@ export type DataSourceOrigin = MarketProviderId | 'simulated';
 
 export type ExecutionMode = 'paper' | 'live';
 
+/** Controls which signal sources are auto-executed (configured separately for Demo & Live/Toobit) */
+export type TradeExecutionSource = 'ai_only' | 'channel_only' | 'both' | 'off';
+
+export type CoinArchetype = 'MAJOR' | 'LARGE_ALT' | 'MID_ALT' | 'MEME_MICRO';
+
+export type TradingSessionId =
+  | 'ASIA'
+  | 'LONDON_OPEN'
+  | 'LONDON'
+  | 'NY_LONDON_OVERLAP'
+  | 'NEW_YORK'
+  | 'DEAD_ZONE'
+  | 'WEEKEND';
+
+export type FuturesQuadrant =
+  | 'LONG_BUILDUP'
+  | 'SHORT_COVERING'
+  | 'SHORT_BUILDUP'
+  | 'LONG_LIQUIDATION'
+  | 'NEUTRAL';
+
 export type SignalSource = 'ai' | 'telegram' | 'bale' | 'notification' | 'manual';
 
 export type SignalStatus =
@@ -44,9 +65,13 @@ export type FactorId =
   | 'market_structure'
   | 'liquidity_sweep'
   | 'fib_confluence'
-  | 'candle_patterns';
+  | 'candle_patterns'
+  | 'hurst_entropy'
+  | 'orderbook_flow'
+  | 'derivatives_pressure'
+  | 'cross_asset_alpha';
 
-export type FactorFamily = 'trend' | 'momentum' | 'structure' | 'flow';
+export type FactorFamily = 'trend' | 'momentum' | 'structure' | 'flow' | 'quant';
 
 export interface Candle {
   /** Unix timestamp in seconds */
@@ -91,6 +116,94 @@ export interface StructureZone {
   type: 'support' | 'resistance' | 'ob_bull' | 'ob_bear' | 'fvg_bull' | 'fvg_bear';
   price: number;
   strength: number;
+}
+
+export interface OrderBookSnapshot {
+  bestBid: number;
+  bestAsk: number;
+  spreadBps: number;
+  /** Distance-decayed, spoof-capped Order Book Imbalance in [-1, +1] */
+  weightedObi: number;
+  bidWallNear: boolean;
+  askWallNear: boolean;
+  source: MarketProviderId;
+  updatedAt: number;
+}
+
+export interface DerivativesSnapshot {
+  openInterest?: number;
+  oiChangePct?: number;
+  longShortRatio?: number;
+  fundingRate?: number;
+  source: MarketProviderId;
+  updatedAt: number;
+}
+
+export interface CrossAssetContext {
+  btcCorr: number;
+  btcBetaUp: number;
+  btcBetaDown: number;
+  idiosyncraticAlphaPct: number;
+  btcLeadLagPct: number;
+  btcTrendDir: -1 | 0 | 1;
+  breadthBullPct: number;
+  dispersionPct: number;
+  ready: boolean;
+}
+
+export interface ApexMetrics {
+  archetype: CoinArchetype;
+  archetypeLabelFa: string;
+  hurst: number;
+  entropy: number;
+  predictabilityPct: number;
+  efficiencyRatio: number;
+  choppiness: number;
+  garmanKlassVolPct: number;
+  volRatio: number;
+  zScore: number;
+  skewness: number;
+  vpin: number;
+  avwapHigh: number;
+  avwapLow: number;
+  session: TradingSessionId;
+  sessionLabelFa: string;
+  isWeekend: boolean;
+  liquidityMult: number;
+  futuresQuadrant: FuturesQuadrant;
+  futuresQuadrantFa: string;
+  orderBook?: OrderBookSnapshot;
+  derivatives?: DerivativesSnapshot;
+  crossAsset?: CrossAssetContext;
+}
+
+export interface ShadowSetup {
+  id: string;
+  symbol: string;
+  timeframe: Timeframe;
+  side: 'LONG' | 'SHORT';
+  grade: SignalGrade;
+  confidence: number;
+  rawScore: number;
+  regime: MarketRegime;
+  archetype: CoinArchetype;
+  session: TradingSessionId;
+  entryBarTime: number;
+  createdAt: number;
+  entry: number;
+  stopLoss: number;
+  target: number;
+  targetR: number;
+  factorScores: Partial<Record<FactorId, number>>;
+}
+
+export interface ShadowStats {
+  evaluated: number;
+  wouldWin: number;
+  wouldLoss: number;
+  missedR: number;
+  avoidedLossR: number;
+  byGrade: Record<SignalGrade, BucketStats>;
 }
 
 export interface IndicatorSnapshot {
@@ -174,6 +287,8 @@ export interface AnalysisResult {
   reasonsFa: string[];
   warningsFa: string[];
   filterReasonsFa: string[];
+  /** Fort APEX statistical physics, microstructure & cross-asset snapshot */
+  apex?: ApexMetrics;
   /** Chart overlay series matching the input candles length */
   overlays: {
     ema20: Array<number | null>;
@@ -218,6 +333,10 @@ export interface TrackedSignal {
   timeframe: Timeframe;
   side: 'LONG' | 'SHORT';
   grade?: SignalGrade;
+  archetype?: CoinArchetype;
+  session?: TradingSessionId;
+  /** True when opened in demo as a low-score/exploration test below normal quality threshold */
+  isLowScoreTest?: boolean;
   source: SignalSource;
   channelName?: string;
   priceSource?: DataSourceOrigin;
@@ -309,8 +428,17 @@ export interface ChannelStats {
   losses: number;
   totalR: number;
   totalPnlUsdt: number;
+  grossProfitUsdt?: number;
+  grossLossUsdt?: number;
   approvedCount: number;
   rejectedCount: number;
+  /** Counterfactual: how trades from this channel performed when Fort AI agreed vs rejected */
+  aiApprovedWins?: number;
+  aiApprovedLosses?: number;
+  aiApprovedR?: number;
+  aiRejectedWins?: number;
+  aiRejectedLosses?: number;
+  aiRejectedR?: number;
   lastSignalAt: number;
 }
 
@@ -335,6 +463,16 @@ export interface AIBrainState {
   regimeStats: Record<MarketRegime, BucketStats>;
   /** Learned performance per coin symbol */
   symbolStats: Record<string, BucketStats>;
+  /** Learned performance per signal quality grade (A+, A, B, C) */
+  gradeStats: Record<SignalGrade, BucketStats>;
+  /** Learned performance per coin archetype (MAJOR, LARGE_ALT, MID_ALT, MEME_MICRO) */
+  archetypeStats: Record<CoinArchetype, BucketStats>;
+  /** Learned performance per UTC trading session */
+  sessionStats: Partial<Record<TradingSessionId, BucketStats>>;
+  /** Counterfactual shadow evaluation of skipped / low-score setups (eliminates selection bias) */
+  shadowStats: ShadowStats;
+  /** Currently tracked shadow setups awaiting virtual TP/SL resolution */
+  shadowSetups: ShadowSetup[];
   /** Online logistic calibrator: P(win) = sigmoid(calibratorSlope * |rawScore| + calibratorBias) */
   calibratorSlope: number;
   calibratorBias: number;
@@ -378,13 +516,17 @@ export interface RiskConfig {
   leverage: number;
   minConfidence: number;
   minRiskReward: number;
-  minSignalGrade: Exclude<SignalGrade, 'C'>;
+  minSignalGrade: SignalGrade;
   moveSlToBreakevenOnTp1: boolean;
   trailingAfterTp1: boolean;
   autoExecuteAiSignals: boolean;
   /** In paper/demo mode, open EVERY valid AI signal without capping at maxOpenTrades */
   paperOpenAllSignals: boolean;
+  /** In paper/demo mode, also test lower-score setups (half risk) to see if they profit & learn */
+  paperOpenLowScore: boolean;
   autoExecuteChannelSignals: boolean;
+  /** When true, open EVERY incoming channel signal even if Fort AI gives REJECT/low score (still records AI verdict for comparison) */
+  channelOpenAllWithoutFilter: boolean;
   minChannelAiScore: number;
   feeRatePct: number;
   slippagePct: number;
@@ -394,6 +536,10 @@ export interface RiskConfig {
 export interface AppSettings {
   settingsVersion: number;
   executionMode: ExecutionMode;
+  /** Which sources auto-execute in Demo/Paper mode */
+  paperTradeSource: TradeExecutionSource;
+  /** Which sources auto-execute when connected to Live exchange (Toobit/Binance/Bybit) */
+  liveTradeSource: TradeExecutionSource;
   exchange: ExchangeId;
   marketType: MarketType;
   dataSourceMode: DataSourceMode;
@@ -536,6 +682,30 @@ export const FACTOR_META: Record<
     labelFa: 'الگوهای کندلی پرایس‌اکشن',
     shortFa: 'پرایس‌اکشن',
     descriptionFa: 'انگلفینگ، پین‌بار/چکش، ستاره صبحگاهی/شامگاهی و شکست اینسایدبار با حجم',
+  },
+  hurst_entropy: {
+    family: 'quant',
+    labelFa: 'فیزیک بازار (هرست و آنتروپی)',
+    shortFa: 'هرست/آنتروپی',
+    descriptionFa: 'نمای هرست (رونددار در برابر بازگشتی)، آنتروپی جایگشتی، کافمن، چاپی‌نس و Anchored VWAP',
+  },
+  orderbook_flow: {
+    family: 'flow',
+    labelFa: 'عمق دفتر سفارش (OBI) و اسپرد',
+    shortFa: 'دفتر سفارش',
+    descriptionFa: 'عدم‌تعادل دفتر سفارش وزن‌دار (مقاوم در برابر اسپوفینگ)، اسپرد و جریان VPIN',
+  },
+  derivatives_pressure: {
+    family: 'quant',
+    labelFa: 'ماتریس مشتقات (OI × فاندینگ)',
+    shortFa: 'مشتقات/OI',
+    descriptionFa: 'تحلیل ۴ ربع Open Interest و قیمت، فاندینگ‌ریت و نسبت لانگ به شورت برای شکار اسکوئیز',
+  },
+  cross_asset_alpha: {
+    family: 'quant',
+    labelFa: 'آلفای مستقل و همبستگی BTC',
+    shortFa: 'آلفا/BTC',
+    descriptionFa: 'بتای نامتقارن صعودی/نزولی نسبت به بیت‌کوین، تاخیر پیشرو (Lead-Lag) و وسعت بازار',
   },
 };
 

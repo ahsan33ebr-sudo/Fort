@@ -37,11 +37,13 @@ export function calculatePositionSize(params: {
   stopLoss: number;
   risk: RiskConfig;
   leverageOverride?: number | null;
+  riskMultiplier?: number;
 }): { riskUsdt: number; quantity: number; notionalUsdt: number; marginUsdt: number; leverage: number } {
-  const { balanceUsdt, entry, stopLoss, risk, leverageOverride } = params;
+  const { balanceUsdt, entry, stopLoss, risk, leverageOverride, riskMultiplier = 1 } = params;
   const safeBalance = Math.max(balanceUsdt, 10);
   const leverage = clamp(leverageOverride ?? risk.leverage, 1, 20);
-  const riskUsdt = safeBalance * (clamp(risk.riskPerTradePct, 0.25, 10) / 100);
+  const mult = clamp(riskMultiplier, 0.25, 1.6);
+  const riskUsdt = safeBalance * (clamp(risk.riskPerTradePct, 0.25, 10) / 100) * mult;
   const slDist = Math.max(Math.abs(entry - stopLoss), entry * 0.002);
   let quantity = riskUsdt / slDist;
   let notionalUsdt = quantity * entry;
@@ -74,9 +76,21 @@ export function createSignalFromAnalysis(params: {
   executionMode: ExecutionMode;
   exchangeOrderId?: string;
   exchangeUsed?: ExchangeId;
+  riskMultiplier?: number;
+  isLowScoreTest?: boolean;
   nowMs?: number;
 }): TrackedSignal {
-  const { analysis, sideOverride, balanceUsdt, risk, executionMode, exchangeOrderId, exchangeUsed } = params;
+  const {
+    analysis,
+    sideOverride,
+    balanceUsdt,
+    risk,
+    executionMode,
+    exchangeOrderId,
+    exchangeUsed,
+    riskMultiplier = 1,
+    isLowScoreTest = false,
+  } = params;
   const now = params.nowMs ?? Date.now();
   const side: 'LONG' | 'SHORT' =
     sideOverride ?? (analysis.side === 'NEUTRAL' ? (analysis.rawScore >= 0 ? 'LONG' : 'SHORT') : analysis.side);
@@ -89,6 +103,7 @@ export function createSignalFromAnalysis(params: {
     entry: fillPrice,
     stopLoss: analysis.stopLoss,
     risk,
+    riskMultiplier,
   });
 
   const entryFee = sizing.notionalUsdt * (risk.feeRatePct / 100);
@@ -101,6 +116,9 @@ export function createSignalFromAnalysis(params: {
     timeframe: analysis.timeframe,
     side,
     grade: analysis.grade,
+    archetype: analysis.apex?.archetype,
+    session: analysis.apex?.session,
+    isLowScoreTest,
     source: 'ai',
     priceSource: analysis.source,
     status: 'ACTIVE',
@@ -160,10 +178,20 @@ export function createSignalFromChannel(params: {
   const now = Date.now();
   const entry = parsed.isMarket || parsed.entry === null ? marketPrice : parsed.entry;
   const defaultSlDist = marketPrice * 0.02;
-  const stopLoss =
-    parsed.stopLoss ??
+  const fallbackSl =
     verification?.suggestedSL ??
     (parsed.side === 'LONG' ? entry - defaultSlDist : entry + defaultSlDist);
+  let stopLoss = parsed.stopLoss ?? fallbackSl;
+  const isSlInverted =
+    (parsed.side === 'LONG' && stopLoss >= entry) ||
+    (parsed.side === 'SHORT' && stopLoss <= entry);
+  // In paper/demo mode, recover from inverted SL typo using AI's suggested SL so every channel signal can still be audited
+  if (isSlInverted && executionMode === 'paper') {
+    const fbValid =
+      (parsed.side === 'LONG' && fallbackSl < entry) ||
+      (parsed.side === 'SHORT' && fallbackSl > entry);
+    stopLoss = fbValid ? fallbackSl : parsed.side === 'LONG' ? entry - defaultSlDist : entry + defaultSlDist;
+  }
 
   const riskDist = Math.max(Math.abs(entry - stopLoss), marketPrice * 0.003);
   const dec = priceDecimals(marketPrice);

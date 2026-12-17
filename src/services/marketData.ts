@@ -3,9 +3,11 @@ import type {
   CandleInterval,
   DataSourceMode,
   DataSourceOrigin,
+  DerivativesSnapshot,
   ExchangeId,
   MarketProviderId,
   MarketType,
+  OrderBookSnapshot,
   TickerInfo,
 } from '../types/trading';
 import { toPersianDigitsNormalized } from '../utils/format';
@@ -524,6 +526,301 @@ export async function fetchFundingRate(
     // optional enhancement; ignore failure
   }
   return undefined;
+}
+
+const microCache = new Map<string, { ts: number; data: unknown }>();
+const prevOiBySymbol = new Map<string, { ts: number; oi: number }>();
+const MICRO_TTL_MS = 30_000;
+
+function computeWeightedOrderBook(
+  bidsRaw: Array<[string | number, string | number]>,
+  asksRaw: Array<[string | number, string | number]>,
+  source: MarketProviderId
+): OrderBookSnapshot | undefined {
+  const bids = bidsRaw
+    .map(([p, q]) => [Number(p), Number(q)] as const)
+    .filter(([p, q]) => p > 0 && q > 0)
+    .sort((a, b) => b[0] - a[0])
+    .slice(0, 20);
+  const asks = asksRaw
+    .map(([p, q]) => [Number(p), Number(q)] as const)
+    .filter(([p, q]) => p > 0 && q > 0)
+    .sort((a, b) => a[0] - b[0])
+    .slice(0, 20);
+  if (bids.length === 0 || asks.length === 0) return undefined;
+
+  const bestBid = bids[0][0];
+  const bestAsk = asks[0][0];
+  if (bestAsk <= bestBid) return undefined;
+  const mid = (bestBid + bestAsk) / 2;
+  const spreadBps = ((bestAsk - bestBid) / mid) * 10_000;
+
+  // Distance-decay weighted notional with anti-spoofing single-level cap (35% of side total)
+  const scoreSide = (levels: ReadonlyArray<readonly [number, number]>) => {
+    const raw = levels.map(([p, q]) => {
+      const distBps = (Math.abs(p - mid) / mid) * 10_000;
+      const decay = Math.exp(-distBps / 18);
+      return p * q * decay;
+    });
+    const totalRaw = raw.reduce((a, b) => a + b, 0);
+    if (totalRaw <= 0) return { weighted: 0, hasWall: false };
+    const cap = totalRaw * 0.35;
+    let weighted = 0;
+    let hasWall = false;
+    for (let i = 0; i < raw.length; i++) {
+      if (i < 6 && raw[i] > cap) hasWall = true;
+      weighted += Math.min(raw[i], cap);
+    }
+    return { weighted, hasWall };
+  };
+
+  const b = scoreSide(bids);
+  const a = scoreSide(asks);
+  const denom = b.weighted + a.weighted;
+  const weightedObi = denom > 0 ? (b.weighted - a.weighted) / denom : 0;
+
+  return {
+    bestBid,
+    bestAsk,
+    spreadBps: Number(spreadBps.toFixed(2)),
+    weightedObi: Number(weightedObi.toFixed(3)),
+    bidWallNear: b.hasWall,
+    askWallNear: a.hasWall,
+    source,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * Best-effort public L2 order book snapshot (top 20 levels) for distance-decayed OBI & spread.
+ * Cached for 30s per symbol and never throws or blocks candle analysis.
+ */
+export async function fetchOrderBookSnapshot(
+  symbol: string,
+  source: DataSourceOrigin,
+  marketType: MarketType = 'futures'
+): Promise<OrderBookSnapshot | undefined> {
+  if (source === 'simulated') return undefined;
+  const upper = symbol.toUpperCase();
+  const base = baseAsset(upper);
+  const key = `ob:${source}:${marketType}:${upper}`;
+  const cached = microCache.get(key);
+  if (cached && Date.now() - cached.ts < MICRO_TTL_MS) {
+    return cached.data as OrderBookSnapshot | undefined;
+  }
+
+  let snap: OrderBookSnapshot | undefined;
+  try {
+    if (source === 'toobit') {
+      const sym = marketType === 'futures' ? `${base}-SWAP-USDT` : upper;
+      const url = resolveEndpoint(
+        'https://api.toobit.com',
+        '/proxy/toobit',
+        `/quote/v1/depth?symbol=${encodeURIComponent(sym)}&limit=20`
+      );
+      const res = await httpRequest<{ b?: Array<[string, string]>; a?: Array<[string, string]>; bids?: Array<[string, string]>; asks?: Array<[string, string]> }>({
+        url,
+        timeoutMs: 3200,
+      });
+      if (res.ok && res.data) {
+        snap = computeWeightedOrderBook(res.data.b ?? res.data.bids ?? [], res.data.a ?? res.data.asks ?? [], 'toobit');
+      }
+    } else if (source === 'bybit') {
+      const cat = marketType === 'futures' ? 'linear' : 'spot';
+      const url = resolveEndpoint(
+        'https://api.bybit.com',
+        '/proxy/bybit',
+        `/v5/market/orderbook?category=${cat}&symbol=${encodeURIComponent(upper)}&limit=25`
+      );
+      const res = await httpRequest<{ result?: { b?: Array<[string, string]>; a?: Array<[string, string]> } }>({
+        url,
+        timeoutMs: 3200,
+      });
+      if (res.ok && res.data?.result) {
+        snap = computeWeightedOrderBook(res.data.result.b ?? [], res.data.result.a ?? [], 'bybit');
+      }
+    } else if (source === 'binance') {
+      const url =
+        marketType === 'futures'
+          ? resolveEndpoint('https://fapi.binance.com', '/proxy/binance-futures', `/fapi/v1/depth?symbol=${encodeURIComponent(upper)}&limit=20`)
+          : resolveEndpoint('https://api.binance.com', '/proxy/binance', `/api/v3/depth?symbol=${encodeURIComponent(upper)}&limit=20`);
+      const res = await httpRequest<{ bids?: Array<[string, string]>; asks?: Array<[string, string]> }>({
+        url,
+        timeoutMs: 3200,
+      });
+      if (res.ok && res.data) {
+        snap = computeWeightedOrderBook(res.data.bids ?? [], res.data.asks ?? [], 'binance');
+      }
+    } else if (source === 'okx') {
+      const instId = marketType === 'futures' ? `${base}-USDT-SWAP` : `${base}-USDT`;
+      const url = resolveEndpoint(
+        'https://www.okx.com',
+        '/proxy/okx',
+        `/api/v5/market/books?instId=${encodeURIComponent(instId)}&sz=20`
+      );
+      const res = await httpRequest<{ data?: Array<{ bids?: Array<[string, string]>; asks?: Array<[string, string]> }> }>({
+        url,
+        timeoutMs: 3200,
+      });
+      const row = res.data?.data?.[0];
+      if (res.ok && row) {
+        snap = computeWeightedOrderBook(row.bids ?? [], row.asks ?? [], 'okx');
+      }
+    }
+  } catch {
+    snap = undefined;
+  }
+
+  microCache.set(key, { ts: Date.now(), data: snap });
+  return snap;
+}
+
+/**
+ * Best-effort public futures Open Interest + Global Long/Short Account Ratio snapshot.
+ * Tracks previous OI in memory so `oiChangePct` is computed even on endpoints returning only latest OI.
+ */
+export async function fetchDerivativesSnapshot(
+  symbol: string,
+  source: DataSourceOrigin,
+  fundingRate?: number
+): Promise<DerivativesSnapshot | undefined> {
+  if (source === 'simulated') return undefined;
+  const upper = symbol.toUpperCase();
+  const base = baseAsset(upper);
+  const key = `drv:${source}:${upper}`;
+  const cached = microCache.get(key);
+  if (cached && Date.now() - cached.ts < MICRO_TTL_MS) {
+    return cached.data as DerivativesSnapshot | undefined;
+  }
+
+  let openInterest: number | undefined;
+  let oiChangePct: number | undefined;
+  let longShortRatio: number | undefined;
+
+  try {
+    if (source === 'bybit') {
+      const [oiRes, lsRes] = await Promise.all([
+        httpRequest<{ result?: { list?: Array<{ openInterest?: string }> } }>({
+          url: resolveEndpoint(
+            'https://api.bybit.com',
+            '/proxy/bybit',
+            `/v5/market/open-interest?category=linear&symbol=${encodeURIComponent(upper)}&intervalTime=15min&limit=5`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+        httpRequest<{ result?: { list?: Array<{ buyRatio?: string; sellRatio?: string }> } }>({
+          url: resolveEndpoint(
+            'https://api.bybit.com',
+            '/proxy/bybit',
+            `/v5/market/account-ratio?category=linear&symbol=${encodeURIComponent(upper)}&period=15min&limit=1`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+      ]);
+      const list = oiRes?.ok ? oiRes.data?.result?.list ?? [] : [];
+      if (list.length >= 1) {
+        const cur = Number(list[0].openInterest);
+        if (Number.isFinite(cur) && cur > 0) openInterest = cur;
+        const prev = Number(list[list.length - 1]?.openInterest);
+        if (openInterest && Number.isFinite(prev) && prev > 0 && list.length >= 2) {
+          oiChangePct = Number((((openInterest - prev) / prev) * 100).toFixed(2));
+        }
+      }
+      const lsRow = lsRes?.ok ? lsRes.data?.result?.list?.[0] : undefined;
+      if (lsRow) {
+        const buy = Number(lsRow.buyRatio);
+        const sell = Number(lsRow.sellRatio);
+        if (Number.isFinite(buy) && Number.isFinite(sell) && sell > 0) {
+          longShortRatio = Number((buy / sell).toFixed(2));
+        }
+      }
+    } else if (source === 'toobit') {
+      const swap = `${base}-SWAP-USDT`;
+      const [oiRes, lsRes] = await Promise.all([
+        httpRequest<{ openInterest?: string; oi?: string }>({
+          url: resolveEndpoint(
+            'https://api.toobit.com',
+            '/proxy/toobit',
+            `/quote/v1/openInterest?symbol=${encodeURIComponent(swap)}`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+        httpRequest<Array<{ longShortRatio?: string; ratio?: string }>>({
+          url: resolveEndpoint(
+            'https://api.toobit.com',
+            '/proxy/toobit',
+            `/quote/v1/globalLongShortAccountRatio?symbol=${encodeURIComponent(swap)}&period=15m&limit=1`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+      ]);
+      if (oiRes?.ok && oiRes.data) {
+        const cur = Number(oiRes.data.openInterest ?? oiRes.data.oi);
+        if (Number.isFinite(cur) && cur > 0) openInterest = cur;
+      }
+      const lsRow = lsRes?.ok && Array.isArray(lsRes.data) ? lsRes.data[0] : undefined;
+      const lsVal = Number(lsRow?.longShortRatio ?? lsRow?.ratio);
+      if (Number.isFinite(lsVal) && lsVal > 0) longShortRatio = Number(lsVal.toFixed(2));
+    } else if (source === 'binance') {
+      const [oiRes, lsRes] = await Promise.all([
+        httpRequest<{ openInterest?: string }>({
+          url: resolveEndpoint(
+            'https://fapi.binance.com',
+            '/proxy/binance-futures',
+            `/fapi/v1/openInterest?symbol=${encodeURIComponent(upper)}`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+        httpRequest<Array<{ longShortRatio?: string }>>({
+          url: resolveEndpoint(
+            'https://fapi.binance.com',
+            '/proxy/binance-futures',
+            `/futures/data/globalLongShortAccountRatio?symbol=${encodeURIComponent(upper)}&period=15m&limit=1`
+          ),
+          timeoutMs: 3200,
+        }).catch(() => null),
+      ]);
+      if (oiRes?.ok && oiRes.data) {
+        const cur = Number(oiRes.data.openInterest);
+        if (Number.isFinite(cur) && cur > 0) openInterest = cur;
+      }
+      const lsVal = Number(lsRes?.ok && Array.isArray(lsRes.data) ? lsRes.data[0]?.longShortRatio : NaN);
+      if (Number.isFinite(lsVal) && lsVal > 0) longShortRatio = Number(lsVal.toFixed(2));
+    } else if (source === 'okx') {
+      const instId = `${base}-USDT-SWAP`;
+      const oiRes = await httpRequest<{ data?: Array<{ oi?: string; oiCcy?: string }> }>({
+        url: resolveEndpoint(
+          'https://www.okx.com',
+          '/proxy/okx',
+          `/api/v5/public/open-interest?instType=SWAP&instId=${encodeURIComponent(instId)}`
+        ),
+        timeoutMs: 3200,
+      }).catch(() => null);
+      const row = oiRes?.ok ? oiRes.data?.data?.[0] : undefined;
+      const cur = Number(row?.oiCcy ?? row?.oi);
+      if (Number.isFinite(cur) && cur > 0) openInterest = cur;
+    }
+  } catch {
+    // optional enhancement
+  }
+
+  // Fallback delta from previous cached OI sample when endpoint only returned latest point
+  if (openInterest !== undefined) {
+    const prev = prevOiBySymbol.get(upper);
+    if (oiChangePct === undefined && prev && Date.now() - prev.ts >= 15_000 && prev.oi > 0) {
+      oiChangePct = Number((((openInterest - prev.oi) / prev.oi) * 100).toFixed(2));
+    }
+    if (!prev || Date.now() - prev.ts >= 60_000) {
+      prevOiBySymbol.set(upper, { ts: Date.now(), oi: openInterest });
+    }
+  }
+
+  const snap: DerivativesSnapshot | undefined =
+    openInterest !== undefined || longShortRatio !== undefined || fundingRate !== undefined
+      ? { openInterest, oiChangePct, longShortRatio, fundingRate, source, updatedAt: Date.now() }
+      : undefined;
+  microCache.set(key, { ts: Date.now(), data: snap });
+  return snap;
 }
 
 /**

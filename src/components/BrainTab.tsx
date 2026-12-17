@@ -15,7 +15,8 @@ import {
   type BacktestReport,
   type MarketRegime,
 } from '../types/trading';
-import { ALL_FACTORS, ALL_REGIMES, getBrainSummary } from '../engine/learner';
+import { ALL_ARCHETYPES, ALL_FACTORS, ALL_GRADES, ALL_REGIMES, getBrainSummary } from '../engine/learner';
+import { ARCHETYPE_LABEL_FA } from '../engine/apexMicrostructure';
 import { formatR, formatTimeAgoFa, formatUsdt } from '../utils/format';
 
 interface BrainTabProps {
@@ -52,10 +53,10 @@ export function BrainTab({
           <div>
             <div className="flex items-center gap-2">
               <Brain className="h-5 w-5 text-violet-300" />
-              <h1 className="text-sm font-extrabold text-white">موتور یادگیری خودآموز ۱۲ فکتوره</h1>
+              <h1 className="text-sm font-extrabold text-white">موتور یادگیری خودآموز ۱۶ فکتوره APEX</h1>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              پس از بسته شدن هر سیگنال (سود یا ضرر)، Fort AI وزن ۱۲ ماژول را در همان رژیم بازار، آمار هر ارز و ضریب کالیبراسیون Platt را با گرادیان نزولی آنلاین آپدیت می‌کند.
+              پس از بسته شدن هر سیگنال <strong>خود ربات</strong> (کانال‌ها جدا هستند)، Fort AI وزن ۱۶ ماژول را در همان رژیم، آمار ارز، درجه کیفیت (A+/A/B/C)، نوع ارز و کالیبراسیون Platt را آپدیت می‌کند — و از سیگنال‌های ردشده (سایه) نیز یاد می‌گیرد.
             </p>
           </div>
           <span className="ltr-num shrink-0 rounded-xl bg-violet-500/20 px-2.5 py-1 text-xs font-black text-violet-200">
@@ -247,12 +248,91 @@ export function BrainTab({
         </section>
       )}
 
-      {/* Learned 12-Factor Weights per Regime */}
+      {/* Grade Breakdown (A+/A/B/C) & Counterfactual Shadow Learning */}
+      <section className="glass-card rounded-2xl p-4 space-y-3">
+        <div>
+          <h2 className="text-xs font-bold text-slate-200">عملکرد به تفکیک درجه کیفیت (آیا امتیاز پایین هم سود می‌دهد؟)</h2>
+          <div className="mt-2 grid grid-cols-4 gap-1.5 text-center text-[10px]">
+            {ALL_GRADES.map((g) => {
+              const st = brain.gradeStats?.[g] ?? { wins: 0, losses: 0, totalR: 0, totalPnlUsdt: 0 };
+              const n = st.wins + st.losses;
+              const wr = n > 0 ? Math.round((st.wins / n) * 100) : 0;
+              return (
+                <div key={g} className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="ltr-num text-xs font-black text-white">{g}</div>
+                  <div className="ltr-num mt-0.5 text-[9px] text-slate-400">
+                    {st.wins}W / {st.losses}L
+                  </div>
+                  <div className="ltr-num font-bold text-sky-300">{n > 0 ? `${wr}%` : '—'}</div>
+                  <div className={`ltr-num text-[9px] font-bold ${st.totalR >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {formatR(st.totalR)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="border-t border-slate-800/80 pt-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold text-amber-200">پایش سایه (سیگنال‌های ردشده / امتیاز پایین)</h2>
+            <span className="ltr-num rounded-full bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+              {brain.shadowSetups?.length ?? 0} در حال پایش
+            </span>
+          </div>
+          <p className="mt-0.5 text-[10px] text-slate-400">
+            سیگنال‌هایی که فیلتر آن‌ها را رد کرد به‌صورت مجازی دنبال می‌شوند تا AI بفهمد فیلترش سود را از دست داده یا جلوی ضرر را گرفته (بدون تغییر در موجودی واقعی).
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[10px]">
+            <div className="rounded-xl bg-slate-900/80 p-2">
+              <div className="text-[9px] text-slate-400">بررسی‌شده</div>
+              <div className="ltr-num text-xs font-extrabold text-white">{brain.shadowStats?.evaluated ?? 0}</div>
+            </div>
+            <div className="rounded-xl bg-emerald-500/10 p-2">
+              <div className="text-[9px] text-emerald-200">برد ازدست‌رفته</div>
+              <div className="ltr-num text-xs font-extrabold text-emerald-300">
+                {brain.shadowStats?.wouldWin ?? 0} ({formatR(brain.shadowStats?.missedR ?? 0)})
+              </div>
+            </div>
+            <div className="rounded-xl bg-rose-500/10 p-2">
+              <div className="text-[9px] text-rose-200">ضرر جلوگیری‌شده</div>
+              <div className="ltr-num text-xs font-extrabold text-rose-300">
+                {brain.shadowStats?.wouldLoss ?? 0} ({formatR(brain.shadowStats?.avoidedLossR ?? 0)})
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-800/80 pt-3">
+          <h2 className="text-xs font-bold text-slate-200">عملکرد به تفکیک خانواده ارز (Major / Alt / Meme)</h2>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
+            {ALL_ARCHETYPES.map((a) => {
+              const st = brain.archetypeStats?.[a] ?? { wins: 0, losses: 0, totalR: 0, totalPnlUsdt: 0 };
+              const n = st.wins + st.losses;
+              return (
+                <div key={a} className="flex items-center justify-between rounded-xl bg-slate-900/80 px-2.5 py-1.5">
+                  <div>
+                    <div className="font-semibold text-slate-200">{ARCHETYPE_LABEL_FA[a]}</div>
+                    <div className="ltr-num text-[9px] text-slate-400">
+                      {n > 0 ? `${st.wins}W/${st.losses}L (${Math.round((st.wins / n) * 100)}%)` : 'بدون داده'}
+                    </div>
+                  </div>
+                  <span className={`ltr-num font-bold ${st.totalR >= 0 ? 'text-teal-300' : 'text-rose-300'}`}>
+                    {formatR(st.totalR)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Learned 16-Factor Weights per Regime */}
       <section className="glass-card rounded-2xl p-4">
         <div className="mb-2.5 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
             <Sliders className="h-4 w-4 text-violet-400" />
-            وزن ۱۲ فکتور در هر رژیم بازار
+            وزن ۱۶ فکتور در هر رژیم بازار
           </h2>
           <span className="text-[10px] text-slate-400">محدوده مجاز: 0.25 تا 2.40</span>
         </div>

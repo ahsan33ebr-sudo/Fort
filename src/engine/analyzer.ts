@@ -4,11 +4,14 @@ import {
   type AnalysisResult,
   type Candle,
   type CandleInterval,
+  type CrossAssetContext,
   type DataSourceOrigin,
+  type DerivativesSnapshot,
   type FactorFamily,
   type FactorId,
   type FactorResult,
   type MarketType,
+  type OrderBookSnapshot,
   type SignalGrade,
   type SignalSide,
   type Timeframe,
@@ -35,6 +38,7 @@ import {
   volumeProfilePoc,
 } from './indicators';
 import { calibrateConfidence, getAdaptiveContextPenalty, migrateBrain } from './learner';
+import { evaluateApexLayer, getArchetypeFactorMult } from './apexMicrostructure';
 import { detectMarketRegime } from './regime';
 import {
   analyzeCandlePatterns,
@@ -178,10 +182,13 @@ export interface AnalyzeOptions {
   source: DataSourceOrigin;
   marketTypeUsed?: MarketType;
   fundingRate?: number;
+  orderBook?: OrderBookSnapshot;
+  derivatives?: DerivativesSnapshot;
+  crossAsset?: CrossAssetContext;
   brain: AIBrainState;
   minConfidence?: number;
   minRiskReward?: number;
-  minSignalGrade?: Exclude<SignalGrade, 'C'>;
+  minSignalGrade?: SignalGrade;
   includeOverlays?: boolean;
 }
 
@@ -195,6 +202,9 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
     source,
     marketTypeUsed = 'futures',
     fundingRate,
+    orderBook,
+    derivatives,
+    crossAsset,
     minConfidence = 62,
     minRiskReward = 1.6,
     minSignalGrade = 'A',
@@ -526,12 +536,32 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
     },
   ];
 
+  // Fort APEX Layer: statistical physics (Hurst/Entropy/CHOP/GK), orderbook OBI, 4-quadrant OI, BTC cross-asset & session
+  const apex = evaluateApexLayer({
+    symbol,
+    candles,
+    cvdSlope,
+    fundingRate,
+    orderBook,
+    derivatives,
+    crossAsset,
+  });
+
+  rawFactors.push(
+    { id: 'hurst_entropy', ...apex.hurstFactor },
+    { id: 'orderbook_flow', ...apex.orderBookFactor },
+    { id: 'derivatives_pressure', ...apex.derivativesFactor },
+    { id: 'cross_asset_alpha', ...apex.crossAssetFactor }
+  );
+
   const regimeWeights = brain.weights[regimeRes.regime];
   let weightedSum = 0;
   let weightTotal = 0;
 
   const factors: FactorResult[] = rawFactors.map((rf) => {
-    const w = regimeWeights[rf.id] ?? 1;
+    const baseW = regimeWeights[rf.id] ?? 1;
+    const archMult = getArchetypeFactorMult(apex.metrics.archetype, rf.id);
+    const w = baseW * archMult;
     const contribution = rf.score * w;
     weightedSum += contribution;
     weightTotal += w;
@@ -557,8 +587,14 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
   const consensusPct =
     activeFactors.length > 0 ? Math.round((agreeing / activeFactors.length) * 100) : 50;
 
-  // Family diversity: count how many of the 4 independent families agree
-  const familyTotals: Record<FactorFamily, number> = { trend: 0, momentum: 0, structure: 0, flow: 0 };
+  // Family diversity: count how many of the 5 independent families agree
+  const familyTotals: Record<FactorFamily, number> = {
+    trend: 0,
+    momentum: 0,
+    structure: 0,
+    flow: 0,
+    quant: 0,
+  };
   for (const f of factors) {
     familyTotals[f.family] += f.contribution;
   }
@@ -566,15 +602,35 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
 
   let confidence = calibrateConfidence(Math.abs(rawScore), consensusPct, brain);
 
-  const warningsFa: string[] = [];
+  const warningsFa: string[] = [...apex.warningsFa];
   const filterReasonsFa: string[] = [];
+
+  // Apply APEX session liquidity & entropy noise adjustments
+  confidence += apex.sessionConfidenceDelta + apex.entropyPenalty;
+  if (apex.metrics.predictabilityPct >= 66) confidence += 3;
+
+  // Empirical crypto right-tail protection: shorting strongly right-skewed meme coins carries explosive squeeze risk
+  if (candidateSide === 'SHORT' && apex.metrics.archetype === 'MEME_MICRO' && apex.metrics.skewness >= 0.85) {
+    confidence -= 6;
+    warningsFa.push(`میم‌کوین دارای چولگی مثبت شدید (Skew=${apex.metrics.skewness})؛ ریسک پامپ ناگهانی علیه شورت بالاست.`);
+  }
+  // Asymmetric BTC down-beta guard: warn/penalize longing high-down-beta alt while BTC drops
+  if (
+    candidateSide === 'LONG' &&
+    crossAsset?.ready &&
+    crossAsset.btcTrendDir === -1 &&
+    crossAsset.btcBetaDown >= 1.25 &&
+    crossAsset.idiosyncraticAlphaPct < 1.5
+  ) {
+    confidence -= 5;
+  }
 
   // Bonus for strong independent reversal confluence (Liquidity Sweep + Divergence or Squeeze Fired)
   const hasReversalConfluence =
     sweep.score * dirSign >= 0.5 && (div.score * dirSign >= 0.45 || patterns.score * dirSign >= 0.4);
   if (hasReversalConfluence) confidence += 4;
   if (squeezeFired && relativeVolume >= 1.2) confidence += 3;
-  if (familiesAgreed === 4) confidence += 3;
+  if (familiesAgreed >= 4) confidence += familiesAgreed === 5 ? 5 : 3;
 
   // Funding rate crowding check (when futures funding rate is provided)
   if (fundingRate !== undefined && Number.isFinite(fundingRate)) {
@@ -643,8 +699,18 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
     }
   }
 
-  const tpMults: [number, number, number] =
-    regimeRes.regime === 'RANGING' ? [1.2, 1.85, 2.6] : [1.35, 2.3, 3.6];
+  const archTpScale = apex.metrics.archetype === 'MEME_MICRO' ? 1.18 : 1.0;
+  const baseTpMults: [number, number, number] =
+    regimeRes.regime === 'RANGING' || apex.metrics.hurst <= 0.44
+      ? [1.15, 1.75, 2.45]
+      : apex.metrics.hurst >= 0.58
+        ? [1.45, 2.6, 4.1]
+        : [1.35, 2.3, 3.6];
+  const tpMults: [number, number, number] = [
+    baseTpMults[0] * archTpScale,
+    baseTpMults[1] * archTpScale,
+    baseTpMults[2] * archTpScale,
+  ];
 
   const takeProfits: [number, number, number] = [
     roundPrice(
@@ -693,10 +759,10 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
   }
 
   if (familiesAgreed < 2 || (familiesAgreed < 3 && !hasReversalConfluence)) {
-    filterReasonsFa.push(`تأیید خانواده‌های مستقل کم است (${familiesAgreed} از ۴)`);
+    filterReasonsFa.push(`تأیید خانواده‌های مستقل کم است (${familiesAgreed} از ۵)`);
   }
-  if (consensusPct < 58) {
-    warningsFa.push('اختلاف‌نظر بین ۱۲ ماژول زیاد است؛ بهتر است منتظر تأیید بمانید.');
+  if (consensusPct < 56) {
+    warningsFa.push('اختلاف‌نظر بین ۱۶ ماژول زیاد است؛ بهتر است منتظر تأیید بمانید.');
     filterReasonsFa.push(`اجماع پایین (${consensusPct}%)`);
   }
 
@@ -708,9 +774,9 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
   if (
     !isExhausted &&
     !severeMacroConflict &&
-    confidence >= 71 &&
-    consensusPct >= 70 &&
-    familiesAgreed >= 3 &&
+    confidence >= 70 &&
+    consensusPct >= 68 &&
+    familiesAgreed >= 4 &&
     rr2 >= 1.9 &&
     macroFriendly
   ) {
@@ -718,8 +784,8 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
   } else if (
     !isExhausted &&
     !severeMacroConflict &&
-    confidence >= 63 &&
-    consensusPct >= 62 &&
+    confidence >= 62 &&
+    consensusPct >= 60 &&
     familiesAgreed >= 3 &&
     rr2 >= 1.55
   ) {
@@ -727,21 +793,22 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
   } else if (
     !isExhausted &&
     !severeMacroConflict &&
-    confidence >= 56 &&
-    consensusPct >= 56 &&
+    confidence >= 55 &&
+    consensusPct >= 54 &&
     (familiesAgreed >= 3 || (familiesAgreed >= 2 && hasReversalConfluence)) &&
     rr2 >= 1.35
   ) {
     grade = 'B';
   }
 
-  const effectiveThreshold = clamp(minConfidence + brain.adaptiveConfidenceBoost, 50, 86);
+  const effectiveThreshold = clamp(minConfidence + brain.adaptiveConfidenceBoost, 48, 86);
+  const allowLowGradeC = minSignalGrade === 'C';
   let side: SignalSide = 'NEUTRAL';
   if (
-    filterReasonsFa.length === 0 &&
-    Math.abs(rawScore) >= 0.2 &&
-    confidence >= effectiveThreshold &&
-    rr2 >= minRiskReward &&
+    (filterReasonsFa.length === 0 || (allowLowGradeC && !isExhausted && familiesAgreed >= 2)) &&
+    Math.abs(rawScore) >= (allowLowGradeC ? 0.14 : 0.19) &&
+    confidence >= (allowLowGradeC ? Math.max(42, effectiveThreshold - 14) : effectiveThreshold) &&
+    rr2 >= (allowLowGradeC ? Math.max(1.15, minRiskReward - 0.35) : minRiskReward) &&
     gradeRank(grade) >= gradeRank(minSignalGrade)
   ) {
     side = candidateSide;
@@ -830,6 +897,7 @@ export function analyzeMarket(options: AnalyzeOptions): AnalysisResult | null {
     reasonsFa,
     warningsFa,
     filterReasonsFa,
+    apex: apex.metrics,
     overlays: includeOverlays
       ? {
           ema20: ema20Series,

@@ -2,12 +2,18 @@ import {
   FACTOR_META,
   REGIME_LABEL_FA,
   type AIBrainState,
+  type AnalysisResult,
   type BucketStats,
+  type CoinArchetype,
   type FactorId,
   type FactorStats,
   type LearningLesson,
   type MarketRegime,
+  type ShadowSetup,
+  type ShadowStats,
+  type SignalGrade,
   type TrackedSignal,
+  type TradingSessionId,
 } from '../types/trading';
 import { clamp, generateId, sigmoid } from '../utils/format';
 
@@ -24,6 +30,10 @@ export const ALL_FACTORS: FactorId[] = [
   'liquidity_sweep',
   'fib_confluence',
   'candle_patterns',
+  'hurst_entropy',
+  'orderbook_flow',
+  'derivatives_pressure',
+  'cross_asset_alpha',
 ];
 
 export const ALL_REGIMES: MarketRegime[] = [
@@ -33,62 +43,81 @@ export const ALL_REGIMES: MarketRegime[] = [
   'HIGH_VOLATILITY',
 ];
 
+export const ALL_GRADES: SignalGrade[] = ['A+', 'A', 'B', 'C'];
+export const ALL_ARCHETYPES: CoinArchetype[] = ['MAJOR', 'LARGE_ALT', 'MID_ALT', 'MEME_MICRO'];
+
 export const BASE_WEIGHTS: Record<MarketRegime, Record<FactorId, number>> = {
   TRENDING_UP: {
-    ema_trend: 1.3,
-    mtf_alignment: 1.45,
-    ichimoku_cloud: 1.15,
-    macd_momentum: 1.05,
-    rsi_stoch: 0.72,
-    divergence: 0.85,
-    volatility_bands: 0.95,
-    volume_flow: 1.05,
-    market_structure: 1.08,
-    liquidity_sweep: 0.9,
-    fib_confluence: 0.85,
-    candle_patterns: 0.65,
+    ema_trend: 1.22,
+    mtf_alignment: 1.38,
+    ichimoku_cloud: 1.08,
+    macd_momentum: 0.98,
+    rsi_stoch: 0.68,
+    divergence: 0.8,
+    volatility_bands: 0.9,
+    volume_flow: 1.0,
+    market_structure: 1.04,
+    liquidity_sweep: 0.86,
+    fib_confluence: 0.82,
+    candle_patterns: 0.62,
+    hurst_entropy: 1.2,
+    orderbook_flow: 0.92,
+    derivatives_pressure: 1.25,
+    cross_asset_alpha: 1.25,
   },
   TRENDING_DOWN: {
-    ema_trend: 1.3,
-    mtf_alignment: 1.45,
-    ichimoku_cloud: 1.15,
-    macd_momentum: 1.05,
-    rsi_stoch: 0.72,
-    divergence: 0.85,
-    volatility_bands: 0.95,
-    volume_flow: 1.05,
-    market_structure: 1.08,
-    liquidity_sweep: 0.9,
-    fib_confluence: 0.85,
-    candle_patterns: 0.65,
+    ema_trend: 1.22,
+    mtf_alignment: 1.38,
+    ichimoku_cloud: 1.08,
+    macd_momentum: 0.98,
+    rsi_stoch: 0.68,
+    divergence: 0.8,
+    volatility_bands: 0.9,
+    volume_flow: 1.0,
+    market_structure: 1.04,
+    liquidity_sweep: 0.86,
+    fib_confluence: 0.82,
+    candle_patterns: 0.62,
+    hurst_entropy: 1.2,
+    orderbook_flow: 0.92,
+    derivatives_pressure: 1.25,
+    cross_asset_alpha: 1.25,
   },
   RANGING: {
-    ema_trend: 0.6,
-    mtf_alignment: 0.75,
-    ichimoku_cloud: 0.7,
-    macd_momentum: 0.75,
-    rsi_stoch: 1.25,
-    divergence: 1.25,
-    volatility_bands: 1.2,
-    volume_flow: 0.95,
-    market_structure: 1.25,
-    liquidity_sweep: 1.35,
-    fib_confluence: 1.0,
-    candle_patterns: 0.95,
+    ema_trend: 0.56,
+    mtf_alignment: 0.72,
+    ichimoku_cloud: 0.66,
+    macd_momentum: 0.7,
+    rsi_stoch: 1.2,
+    divergence: 1.22,
+    volatility_bands: 1.16,
+    volume_flow: 0.92,
+    market_structure: 1.2,
+    liquidity_sweep: 1.32,
+    fib_confluence: 0.96,
+    candle_patterns: 0.92,
+    hurst_entropy: 1.25,
+    orderbook_flow: 1.12,
+    derivatives_pressure: 1.15,
+    cross_asset_alpha: 0.94,
   },
   HIGH_VOLATILITY: {
-    ema_trend: 0.85,
-    mtf_alignment: 1.35,
-    ichimoku_cloud: 1.0,
-    macd_momentum: 0.8,
-    rsi_stoch: 0.7,
-    divergence: 1.0,
-    volatility_bands: 1.05,
-    volume_flow: 1.25,
-    market_structure: 1.2,
-    liquidity_sweep: 1.25,
-    fib_confluence: 0.85,
-    candle_patterns: 0.7,
+    ema_trend: 0.8,
+    mtf_alignment: 1.25,
+    ichimoku_cloud: 0.92,
+    macd_momentum: 0.75,
+    rsi_stoch: 0.66,
+    divergence: 0.95,
+    volatility_bands: 1.02,
+    volume_flow: 1.18,
+    market_structure: 1.14,
+    liquidity_sweep: 1.22,
+    fib_confluence: 0.82,
+    candle_patterns: 0.66,
+    hurst_entropy: 1.18,
+    orderbook_flow: 1.08,
+    derivatives_pressure: 1.32,
+    cross_asset_alpha: 1.05,
   },
 };
 
@@ -118,9 +147,28 @@ function createEmptyRegimeStats(): Record<MarketRegime, BucketStats> {
   return out;
 }
 
+function createEmptyGradeStats(): Record<SignalGrade, BucketStats> {
+  return { 'A+': emptyBucket(), A: emptyBucket(), B: emptyBucket(), C: emptyBucket() };
+}
+
+function createEmptyArchetypeStats(): Record<CoinArchetype, BucketStats> {
+  return { MAJOR: emptyBucket(), LARGE_ALT: emptyBucket(), MID_ALT: emptyBucket(), MEME_MICRO: emptyBucket() };
+}
+
+function createEmptyShadowStats(): ShadowStats {
+  return {
+    evaluated: 0,
+    wouldWin: 0,
+    wouldLoss: 0,
+    missedR: 0,
+    avoidedLossR: 0,
+    byGrade: createEmptyGradeStats(),
+  };
+}
+
 export function createInitialBrain(): AIBrainState {
   return {
-    version: 2,
+    version: 3,
     generation: 1,
     totalLearned: 0,
     wins: 0,
@@ -136,6 +184,11 @@ export function createInitialBrain(): AIBrainState {
     factorStats: createEmptyFactorStats(),
     regimeStats: createEmptyRegimeStats(),
     symbolStats: {},
+    gradeStats: createEmptyGradeStats(),
+    archetypeStats: createEmptyArchetypeStats(),
+    sessionStats: {},
+    shadowStats: createEmptyShadowStats(),
+    shadowSetups: [],
     calibratorSlope: 2.45,
     calibratorBias: -0.18,
     recentBrier: [],
@@ -149,7 +202,8 @@ export function createInitialBrain(): AIBrainState {
 }
 
 /**
- * Safely migrates a persisted v1 (9-factor) brain into v2 (12-factor) without losing learned weights or stats.
+ * Safely migrates a persisted v1 (9-factor) or v2 (12-factor) brain into v3 (16-factor Fort APEX)
+ * without losing learned weights, lessons, or stats.
  */
 export function migrateBrain(raw: Partial<AIBrainState> | null | undefined): AIBrainState {
   const fresh = createInitialBrain();
@@ -197,14 +251,49 @@ export function migrateBrain(raw: Partial<AIBrainState> | null | undefined): AIB
     }
   }
 
+  const gradeStats = createEmptyGradeStats();
+  if (raw.gradeStats && typeof raw.gradeStats === 'object') {
+    for (const g of ALL_GRADES) {
+      if (raw.gradeStats[g]) gradeStats[g] = { ...emptyBucket(), ...raw.gradeStats[g] };
+    }
+  }
+
+  const archetypeStats = createEmptyArchetypeStats();
+  if (raw.archetypeStats && typeof raw.archetypeStats === 'object') {
+    for (const a of ALL_ARCHETYPES) {
+      if (raw.archetypeStats[a]) archetypeStats[a] = { ...emptyBucket(), ...raw.archetypeStats[a] };
+    }
+  }
+
+  const shadowStats = createEmptyShadowStats();
+  if (raw.shadowStats && typeof raw.shadowStats === 'object') {
+    shadowStats.evaluated = Number(raw.shadowStats.evaluated) || 0;
+    shadowStats.wouldWin = Number(raw.shadowStats.wouldWin) || 0;
+    shadowStats.wouldLoss = Number(raw.shadowStats.wouldLoss) || 0;
+    shadowStats.missedR = Number(raw.shadowStats.missedR) || 0;
+    shadowStats.avoidedLossR = Number(raw.shadowStats.avoidedLossR) || 0;
+    if (raw.shadowStats.byGrade) {
+      for (const g of ALL_GRADES) {
+        if (raw.shadowStats.byGrade[g]) {
+          shadowStats.byGrade[g] = { ...emptyBucket(), ...raw.shadowStats.byGrade[g] };
+        }
+      }
+    }
+  }
+
   return {
     ...fresh,
     ...raw,
-    version: 2,
+    version: 3,
     weights,
     factorStats,
     regimeStats,
     symbolStats: raw.symbolStats && typeof raw.symbolStats === 'object' ? { ...raw.symbolStats } : {},
+    gradeStats,
+    archetypeStats,
+    sessionStats: raw.sessionStats && typeof raw.sessionStats === 'object' ? { ...raw.sessionStats } : {},
+    shadowStats,
+    shadowSetups: Array.isArray(raw.shadowSetups) ? raw.shadowSetups.slice(0, 40) : [],
     recentBrier: Array.isArray(raw.recentBrier) ? raw.recentBrier.slice(-50) : [],
     recentOutcomes: Array.isArray(raw.recentOutcomes) ? raw.recentOutcomes.slice(-25) : [],
     lessons: Array.isArray(raw.lessons) ? raw.lessons.slice(0, 100) : [],
@@ -294,6 +383,19 @@ export function learnFromClosedSignal(
       HIGH_VOLATILITY: { ...safe.regimeStats.HIGH_VOLATILITY },
     },
     symbolStats: { ...safe.symbolStats },
+    gradeStats: {
+      'A+': { ...safe.gradeStats['A+'] },
+      A: { ...safe.gradeStats.A },
+      B: { ...safe.gradeStats.B },
+      C: { ...safe.gradeStats.C },
+    },
+    archetypeStats: {
+      MAJOR: { ...safe.archetypeStats.MAJOR },
+      LARGE_ALT: { ...safe.archetypeStats.LARGE_ALT },
+      MID_ALT: { ...safe.archetypeStats.MID_ALT },
+      MEME_MICRO: { ...safe.archetypeStats.MEME_MICRO },
+    },
+    sessionStats: { ...safe.sessionStats },
     recentBrier: [...safe.recentBrier],
     recentOutcomes: [...safe.recentOutcomes],
     lessons: [...safe.lessons],
@@ -338,6 +440,19 @@ export function learnFromClosedSignal(
     next.breakevens += 1;
   }
   next.symbolStats[signal.symbol] = symBucket;
+  const bumpBucket = (b: BucketStats) => {
+    b.totalR = Number((b.totalR + signal.rMultiple).toFixed(3));
+    b.totalPnlUsdt = Number((b.totalPnlUsdt + signal.totalPnlUsdt).toFixed(2));
+    if (outcome === 'WIN') b.wins += 1;
+    else if (outcome === 'LOSS') b.losses += 1;
+  };
+  if (signal.grade) bumpBucket(next.gradeStats[signal.grade]);
+  if (signal.archetype) bumpBucket(next.archetypeStats[signal.archetype]);
+  if (signal.session) {
+    const sb = { ...(next.sessionStats[signal.session] ?? emptyBucket()) };
+    bumpBucket(sb);
+    next.sessionStats[signal.session] = sb;
+  }
   if (next.recentOutcomes.length > 25) next.recentOutcomes.shift();
 
   // Decaying online learning rate bounded for stability
@@ -532,4 +647,188 @@ export function getBrainSummary(brain: AIBrainState) {
     avgBrier,
     netPnlUsdt,
   };
+}
+
+/**
+ * Registers a skipped / low-score candidate setup into the counterfactual shadow tracker
+ * so Fort AI can verify whether its filter saved a loss or missed a profit (eliminating selection bias).
+ */
+export function enqueueShadowSetup(brain: AIBrainState, analysis: AnalysisResult, nowMs = Date.now()): AIBrainState {
+  const safe = migrateBrain(brain);
+  if (Math.abs(analysis.rawScore) < 0.14) return safe;
+  const side = analysis.candidateSide;
+  const dup = safe.shadowSetups.some(
+    (s) => s.symbol === analysis.symbol && (s.entryBarTime === analysis.barTime || s.side === side)
+  );
+  if (dup) return safe;
+
+  const riskDist = Math.abs(analysis.entry - analysis.stopLoss);
+  if (riskDist <= 1e-12) return safe;
+  const target = analysis.takeProfits[1] ?? analysis.takeProfits[0];
+  const targetR = Number(clamp(Math.abs(target - analysis.entry) / riskDist, 0.8, 4.0).toFixed(2));
+  const factorScores: Partial<Record<FactorId, number>> = {};
+  for (const f of analysis.factors) factorScores[f.id] = f.score;
+
+  const item: ShadowSetup = {
+    id: generateId('shd'),
+    symbol: analysis.symbol,
+    timeframe: analysis.timeframe,
+    side,
+    grade: analysis.grade,
+    confidence: analysis.confidence,
+    rawScore: analysis.rawScore,
+    regime: analysis.regime,
+    archetype: analysis.apex?.archetype ?? 'MID_ALT',
+    session: (analysis.apex?.session ?? 'LONDON') as TradingSessionId,
+    entryBarTime: analysis.barTime,
+    createdAt: nowMs,
+    entry: analysis.entry,
+    stopLoss: analysis.stopLoss,
+    target,
+    targetR,
+    factorScores,
+  };
+  return {
+    ...safe,
+    shadowSetups: [item, ...safe.shadowSetups].slice(0, 40),
+  };
+}
+
+/**
+ * Evaluates active shadow setups against latest candle high/low/close.
+ * Applies a gentle 0.30x counterfactual weight + calibrator update when a skipped setup resolves,
+ * WITHOUT altering the bot's real wins/losses/totalR/equity counters.
+ */
+export function evaluateShadowSetups(
+  brain: AIBrainState,
+  barsBySymbol: Record<string, { high: number; low: number; close: number }>,
+  nowMs = Date.now()
+): { brain: AIBrainState; resolvedCount: number; missedWins: number; avoidedLosses: number } {
+  const safe = migrateBrain(brain);
+  if (safe.shadowSetups.length === 0) {
+    return { brain: safe, resolvedCount: 0, missedWins: 0, avoidedLosses: 0 };
+  }
+
+  let changed = false;
+  let resolvedCount = 0;
+  let missedWins = 0;
+  let avoidedLosses = 0;
+  const maxAgeMs = 18 * 3600 * 1000;
+
+  const next: AIBrainState = {
+    ...safe,
+    weights: {
+      TRENDING_UP: { ...safe.weights.TRENDING_UP },
+      TRENDING_DOWN: { ...safe.weights.TRENDING_DOWN },
+      RANGING: { ...safe.weights.RANGING },
+      HIGH_VOLATILITY: { ...safe.weights.HIGH_VOLATILITY },
+    },
+    shadowStats: {
+      ...safe.shadowStats,
+      byGrade: {
+        'A+': { ...safe.shadowStats.byGrade['A+'] },
+        A: { ...safe.shadowStats.byGrade.A },
+        B: { ...safe.shadowStats.byGrade.B },
+        C: { ...safe.shadowStats.byGrade.C },
+      },
+    },
+    shadowSetups: [],
+  };
+
+  for (const s of safe.shadowSetups) {
+    const bar = barsBySymbol[s.symbol];
+    if (!bar) {
+      if (nowMs - s.createdAt < maxAgeMs) next.shadowSetups.push(s);
+      else changed = true;
+      continue;
+    }
+
+    const isLong = s.side === 'LONG';
+    const hitSl = isLong ? bar.low <= s.stopLoss : bar.high >= s.stopLoss;
+    const hitTp = isLong ? bar.high >= s.target : bar.low <= s.target;
+    const expired = nowMs - s.createdAt >= maxAgeMs;
+
+    if (!hitSl && !hitTp && !expired) {
+      next.shadowSetups.push(s);
+      continue;
+    }
+    changed = true;
+    if (expired && !hitSl && !hitTp) continue;
+
+    // Conservative: if both hit in same candle, count as SL
+    const won = hitTp && !hitSl;
+    const r = won ? s.targetR : -1;
+    resolvedCount += 1;
+    next.shadowStats.evaluated += 1;
+    const gb = next.shadowStats.byGrade[s.grade];
+    if (won) {
+      missedWins += 1;
+      next.shadowStats.wouldWin += 1;
+      next.shadowStats.missedR = Number((next.shadowStats.missedR + r).toFixed(2));
+      gb.wins += 1;
+      gb.totalR = Number((gb.totalR + r).toFixed(2));
+    } else {
+      avoidedLosses += 1;
+      next.shadowStats.wouldLoss += 1;
+      next.shadowStats.avoidedLossR = Number((next.shadowStats.avoidedLossR + 1).toFixed(2));
+      gb.losses += 1;
+      gb.totalR = Number((gb.totalR - 1).toFixed(2));
+    }
+
+    // Gentle counterfactual weight update (0.30x normal LR) so the AI learns from low-score wins too
+    const shadowLr = 0.025;
+    const dirSign = isLong ? 1 : -1;
+    const rw = next.weights[s.regime];
+    const br = BASE_WEIGHTS[s.regime];
+    for (const f of ALL_FACTORS) {
+      const fScore = s.factorScores[f] ?? 0;
+      const reward = clamp(fScore * dirSign * r, -1.2, 1.5);
+      rw[f] = clamp(rw[f] * Math.exp(shadowLr * reward) + 0.004 * (br[f] - rw[f]), 0.25, 2.4);
+    }
+    const meanW = ALL_FACTORS.reduce((acc, f) => acc + rw[f], 0) / ALL_FACTORS.length;
+    for (const f of ALL_FACTORS) {
+      rw[f] = Number(clamp(rw[f] / (meanW || 1), 0.25, 2.4).toFixed(3));
+    }
+
+    // Gentle Platt calibrator nudge
+    const y = won ? 1 : 0;
+    const x = Math.abs(s.rawScore);
+    const pred = sigmoid(next.calibratorSlope * x + next.calibratorBias);
+    const err = y - pred;
+    next.calibratorSlope = clamp(next.calibratorSlope + 0.04 * err * x, 0.8, 5.0);
+    next.calibratorBias = clamp(next.calibratorBias + 0.03 * err, -1.2, 0.8);
+  }
+
+  return { brain: changed ? next : safe, resolvedCount, missedWins, avoidedLosses };
+}
+
+/**
+ * Fractional-Kelly-inspired dynamic risk multiplier bounded in [0.4, 1.45].
+ * Scales down in high volatility, weekends, meme coins, or low-score exploration tests;
+ * scales modestly up on A+ high-predictability setups when the brain has proven positive edge.
+ */
+export function computeDynamicRiskMultiplier(
+  analysis: AnalysisResult,
+  brain: AIBrainState,
+  isLowScoreTest = false
+): number {
+  if (isLowScoreTest) return 0.5;
+  let mult = 1.0;
+  if (analysis.grade === 'A+') mult *= 1.2;
+  else if (analysis.grade === 'B') mult *= 0.85;
+  else if (analysis.grade === 'C') mult *= 0.55;
+
+  if (analysis.regime === 'HIGH_VOLATILITY') mult *= 0.7;
+  if (analysis.apex?.isWeekend) mult *= 0.78;
+  if (analysis.apex?.archetype === 'MEME_MICRO') mult *= 0.75;
+  if ((analysis.apex?.volRatio ?? 1) >= 1.8) mult *= 0.8;
+  if ((analysis.apex?.predictabilityPct ?? 50) >= 65) mult *= 1.1;
+
+  const decided = brain.wins + brain.losses;
+  if (decided >= 12) {
+    const expR = brain.totalR / decided;
+    if (expR > 0.25 && brain.currentStreak >= 2) mult *= 1.15;
+    else if (expR < -0.15 || brain.currentStreak <= -3) mult *= 0.72;
+  }
+  return Number(clamp(mult, 0.4, 1.45).toFixed(2));
 }

@@ -45,7 +45,8 @@ const FAMILY_BADGE: Record<FactorFamily, { label: string; cls: string }> = {
   trend: { label: 'روند', cls: 'bg-sky-500/15 text-sky-300' },
   momentum: { label: 'مومنتوم', cls: 'bg-violet-500/15 text-violet-300' },
   structure: { label: 'ساختار', cls: 'bg-amber-500/15 text-amber-300' },
-  flow: { label: 'حجم/نوسان', cls: 'bg-teal-500/15 text-teal-300' },
+  flow: { label: 'حجم/دفتر', cls: 'bg-teal-500/15 text-teal-300' },
+  quant: { label: 'کوانت APEX', cls: 'bg-fuchsia-500/15 text-fuchsia-300' },
 };
 
 const GRADE_STYLE: Record<SignalGrade, string> = {
@@ -226,7 +227,7 @@ export function AnalyzerTab({
               <div>
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-teal-400" />
-                  <span className="text-xs font-bold text-slate-200">موتور ۱۲ فکتوره · ۳ تایم‌فریم</span>
+                  <span className="text-xs font-bold text-slate-200">موتور ۱۶ فکتوره APEX · ۳ تایم‌فریم</span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <span className={`ltr-num rounded-lg px-2 py-1 text-xs font-black ${GRADE_STYLE[analysis.grade]}`}>
@@ -251,7 +252,7 @@ export function AnalyzerTab({
                     {analysis.regimeLabelFa}
                   </span>
                   <span className="rounded-lg bg-slate-800/90 px-2 py-1 text-[10px] text-slate-300">
-                    {analysis.familiesAgreed}/4 خانواده
+                    {analysis.familiesAgreed}/5 خانواده
                   </span>
                 </div>
               </div>
@@ -370,12 +371,100 @@ export function AnalyzerTab({
             </div>
           </section>
 
-          {/* 12-Factor Weighted Breakdown */}
+          {/* Fort APEX Physics, Microstructure & Cross-Asset Panel */}
+          {analysis.apex && (
+            <section className="glass-card rounded-2xl border border-fuchsia-500/20 p-4">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-extrabold text-fuchsia-200">
+                    رادار رفتارشناسی Fort APEX (فیزیک بازار و ریزساختار)
+                  </h2>
+                  <div className="text-[10px] text-slate-400">
+                    {analysis.apex.archetypeLabelFa} · {analysis.apex.sessionLabelFa}
+                  </div>
+                </div>
+                <span className="ltr-num rounded-xl bg-fuchsia-500/15 px-2.5 py-1 text-[10px] font-black text-fuchsia-200">
+                  پیش‌بینی‌پذیری: {analysis.apex.predictabilityPct}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">نمای هرست (Hurst)</div>
+                  <div className="ltr-num text-xs font-bold text-white">{analysis.apex.hurst.toFixed(2)}</div>
+                  <div className="text-[8px] text-slate-400">
+                    {analysis.apex.hurst >= 0.55 ? 'رونددار' : analysis.apex.hurst <= 0.45 ? 'بازگشتی' : 'تصادفی'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">آنتروپی (PE)</div>
+                  <div className="ltr-num text-xs font-bold text-white">{analysis.apex.entropy.toFixed(2)}</div>
+                  <div className="text-[8px] text-slate-400">
+                    {analysis.apex.entropy >= 0.92 ? 'نویز بالا' : analysis.apex.entropy <= 0.78 ? 'منظم' : 'متوسط'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">چاپی‌نس (CHOP)</div>
+                  <div className="ltr-num text-xs font-bold text-white">{analysis.apex.choppiness.toFixed(0)}</div>
+                  <div className="text-[8px] text-slate-400">
+                    ER {analysis.apex.efficiencyRatio.toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">نوسان Garman-Klass</div>
+                  <div className="ltr-num text-xs font-bold text-sky-300">{analysis.apex.garmanKlassVolPct.toFixed(2)}%</div>
+                  <div className="ltr-num text-[8px] text-slate-400">نسبت: {analysis.apex.volRatio}x</div>
+                </div>
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">دفتر سفارش (OBI)</div>
+                  <div
+                    className={`ltr-num text-xs font-bold ${
+                      (analysis.apex.orderBook?.weightedObi ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {analysis.apex.orderBook
+                      ? `${analysis.apex.orderBook.weightedObi >= 0 ? '+' : ''}${(analysis.apex.orderBook.weightedObi * 100).toFixed(0)}%`
+                      : `VPIN ${(analysis.apex.vpin * 100).toFixed(0)}%`}
+                  </div>
+                  <div className="ltr-num text-[8px] text-slate-400">
+                    {analysis.apex.orderBook ? `${analysis.apex.orderBook.spreadBps.toFixed(1)} bps` : 'تخمینی'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900/80 p-2">
+                  <div className="text-[9px] text-slate-400">مشتقات / L/S</div>
+                  <div className="ltr-num text-xs font-bold text-amber-200">
+                    {analysis.apex.derivatives?.oiChangePct !== undefined
+                      ? `OI ${analysis.apex.derivatives.oiChangePct >= 0 ? '+' : ''}${analysis.apex.derivatives.oiChangePct.toFixed(1)}%`
+                      : '—'}
+                  </div>
+                  <div className="ltr-num text-[8px] text-slate-400">
+                    {analysis.apex.derivatives?.longShortRatio ? `L/S ${analysis.apex.derivatives.longShortRatio.toFixed(2)}` : '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[9px] text-slate-300">
+                <span className="rounded-lg bg-slate-900 px-2 py-0.5">
+                  ماتریس OI: <strong className="text-white">{analysis.apex.futuresQuadrantFa}</strong>
+                </span>
+                {analysis.apex.crossAsset?.ready && (
+                  <span className="ltr-num rounded-lg bg-slate-900 px-2 py-0.5">
+                    BTC β↑{analysis.apex.crossAsset.btcBetaUp} / β↓{analysis.apex.crossAsset.btcBetaDown} · α {analysis.apex.crossAsset.idiosyncraticAlphaPct >= 0 ? '+' : ''}{analysis.apex.crossAsset.idiosyncraticAlphaPct}%
+                  </span>
+                )}
+                <span className="ltr-num rounded-lg bg-slate-900 px-2 py-0.5">
+                  Z={analysis.apex.zScore} · Skew={analysis.apex.skewness}
+                </span>
+              </div>
+            </section>
+          )}
+
+          {/* 16-Factor Weighted Breakdown */}
           <section className="glass-card rounded-2xl p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
                 <Layers className="h-4 w-4 text-violet-400" />
-                ریزامتیاز ۱۲ ماژول تحلیل (با وزن‌های یادگرفته‌شده)
+                ریزامتیاز ۱۶ ماژول تحلیل APEX (با وزن‌های یادگرفته‌شده)
               </h2>
               <span className="ltr-num text-[11px] text-slate-400">
                 Score: {analysis.rawScore > 0 ? '+' : ''}

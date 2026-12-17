@@ -151,7 +151,7 @@ describe('12-Factor AI Analyzer', () => {
       minRiskReward: 1.2,
     });
     expect(res).not.toBeNull();
-    expect(res!.factors).toHaveLength(12);
+    expect(res!.factors).toHaveLength(16);
     expect(res!.macroTimeframe).toBe(getMacroTimeframe('15m'));
     expect(['A+', 'A', 'B', 'C']).toContain(res!.grade);
     expect(gradeRank('A+')).toBeGreaterThan(gradeRank('A'));
@@ -178,7 +178,7 @@ describe('12-Factor AI Analyzer', () => {
       brain,
     });
     expect(res).not.toBeNull();
-    expect(res!.factors).toHaveLength(12);
+    expect(res!.factors).toHaveLength(16);
     expect(res!.rawScore).toBeLessThan(-0.15);
     expect(res!.stopLoss).toBeGreaterThan(res!.entry);
     expect(res!.takeProfits[0]).toBeLessThan(res!.entry);
@@ -275,7 +275,7 @@ describe('Self-Learning AI Engine', () => {
     const migrated = migrateBrain(legacy);
     expect(migrated.version).toBeGreaterThanOrEqual(2);
     expect(migrated.generation).toBe(14);
-    expect(ALL_FACTORS).toHaveLength(12);
+    expect(ALL_FACTORS).toHaveLength(16);
     for (const r of ALL_REGIMES) {
       for (const f of ALL_FACTORS) {
         expect(Number.isFinite(migrated.weights[r][f])).toBe(true);
@@ -706,5 +706,209 @@ describe('Walk-Forward Backtester & Safety Gate', () => {
       ignoreCooldown: true,
     });
     expect(btc.candles[btc.candles.length - 1].close).toBeCloseTo(95420.5, 2);
+  });
+});
+
+describe('Fort APEX v1.3 Engine (16-factor physics, shadow learning & v4 migration)', () => {
+  it('distinguishes persistent trending vs mean-reverting Hurst exponent and computes entropy/GK/archetypes', async () => {
+    const {
+      computeHurstExponent,
+      computePermutationEntropy,
+      computeGarmanKlassVolPct,
+      classifyCoinArchetype,
+      analyzeTradingSession,
+      computeCrossAssetContext,
+    } = await import('../apexMicrostructure');
+
+    // Strong persistent upward trend
+    const trendCloses = Array.from({ length: 120 }, (_, i) => 100 * Math.exp(i * 0.008));
+    // Oscillating anti-persistent mean-reverting series
+    const mrCloses = Array.from({ length: 120 }, (_, i) => 100 + (i % 2 === 0 ? 4 : -4));
+
+    expect(computeHurstExponent(trendCloses)).toBeGreaterThan(0.55);
+    expect(computeHurstExponent(mrCloses)).toBeLessThan(0.45);
+    expect(computePermutationEntropy(trendCloses)).toBeLessThan(0.25);
+
+    const sampleCandles = Array.from({ length: 40 }, (_, i) => ({
+      time: 1_700_000_000 + i * 900,
+      open: 100,
+      high: 102,
+      low: 98,
+      close: 100.5,
+      volume: 1000,
+    }));
+    expect(computeGarmanKlassVolPct(sampleCandles, 20)).toBeGreaterThan(1.5);
+    expect(classifyCoinArchetype('BTCUSDT', sampleCandles)).toBe('MAJOR');
+    expect(classifyCoinArchetype('PEPEUSDT', sampleCandles)).toBe('MEME_MICRO');
+    expect(classifyCoinArchetype('SOLUSDT', sampleCandles)).toBe('LARGE_ALT');
+
+    // Wednesday 14:30 UTC -> NY/London Overlap; Sunday -> Weekend
+    expect(analyzeTradingSession(Date.UTC(2026, 11, 16, 14, 30)).session).toBe('NY_LONDON_OVERLAP');
+    expect(analyzeTradingSession(Date.UTC(2026, 11, 20, 14, 30)).isWeekend).toBe(true);
+
+    // Cross-asset asymmetric beta (drops harder than BTC)
+    const btcC = Array.from({ length: 50 }, (_, i) => ({
+      time: 1_700_000_000 + i * 900,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100 * Math.pow(i % 2 === 0 ? 1.01 : 0.99, Math.floor(i / 2) + 1),
+      volume: 100,
+    }));
+    const altC = btcC.map((c, i) => ({
+      ...c,
+      close: 10 * (1 + ((c.close - 100) / 100) * (c.close < (btcC[i - 1]?.close ?? 100) ? 1.6 : 0.7)),
+    }));
+    const xa = computeCrossAssetContext({ symbol: 'ALTUSDT', candles: altC, btcCandles: btcC });
+    expect(xa.ready).toBe(true);
+    expect(xa.btcCorr).toBeGreaterThan(0.5);
+  });
+
+  it('migrates v2 12-factor brain to v3 16-factor brain and learns from shadow setups without altering real wins/losses', async () => {
+    const {
+      ALL_FACTORS,
+      createInitialBrain,
+      enqueueShadowSetup,
+      evaluateShadowSetups,
+      learnFromClosedSignal,
+      migrateBrain,
+    } = await import('../learner');
+    const { analyzeMarket } = await import('../analyzer');
+
+    expect(ALL_FACTORS.length).toBe(16);
+    const v2Raw = {
+      version: 2,
+      generation: 9,
+      totalLearned: 8,
+      wins: 5,
+      losses: 3,
+      weights: { TRENDING_UP: { ema_trend: 1.8 } },
+    } as never;
+    const migrated = migrateBrain(v2Raw);
+    expect(migrated.version).toBe(3);
+    expect(migrated.wins).toBe(5);
+    expect(migrated.weights.TRENDING_UP.hurst_entropy).toBeGreaterThan(0.25);
+    expect(migrated.gradeStats['A+']).toBeDefined();
+
+    const candles = Array.from({ length: 120 }, (_, i) => {
+      const base = 100 + i * 0.6 + Math.sin(i * 0.3) * 1.2;
+      return {
+        time: 1_700_000_000 + i * 900,
+        open: base - 0.3,
+        high: base + 1.1,
+        low: base - 1.0,
+        close: base + 0.4,
+        volume: 500 + i * 10,
+      };
+    });
+    const brain = createInitialBrain();
+    const analysis = analyzeMarket({
+      symbol: 'ETHUSDT',
+      timeframe: '15m',
+      candles,
+      source: 'toobit',
+      brain,
+      minSignalGrade: 'C',
+    });
+    expect(analysis).not.toBeNull();
+    expect(analysis!.factors.length).toBe(16);
+    expect(analysis!.apex?.archetype).toBe('MAJOR');
+
+    const withShadow = enqueueShadowSetup(brain, { ...analysis!, candidateSide: 'LONG', rawScore: 0.3 }, 1_000_000);
+    expect(withShadow.shadowSetups.length).toBe(1);
+    const targetPx = withShadow.shadowSetups[0].target;
+    const res = evaluateShadowSetups(
+      withShadow,
+      { ETHUSDT: { high: targetPx * 1.05, low: analysis!.entry, close: targetPx * 1.02 } },
+      1_060_000
+    );
+    expect(res.resolvedCount).toBe(1);
+    expect(res.missedWins).toBe(1);
+    expect(res.brain.shadowStats.wouldWin).toBe(1);
+    // Real brain win/loss counters remain strictly untouched by shadow learning!
+    expect(res.brain.wins).toBe(0);
+    expect(res.brain.losses).toBe(0);
+
+    // Real AI signal updates gradeStats & archetypeStats
+    const { brain: afterReal } = learnFromClosedSignal(brain, {
+      id: 't1',
+      symbol: 'ETHUSDT',
+      timeframe: '15m',
+      side: 'LONG',
+      grade: 'C',
+      archetype: 'MAJOR',
+      session: 'NY_LONDON_OVERLAP',
+      source: 'ai',
+      status: 'WIN',
+      createdAt: 1,
+      entry: 100,
+      fillPrice: 100,
+      initialStopLoss: 98,
+      currentStopLoss: 100,
+      movedToBreakeven: true,
+      takeProfits: [103],
+      hitTPIndices: [0],
+      currentPrice: 103,
+      highestPrice: 103,
+      lowestPrice: 99,
+      mfeR: 1.5,
+      maeR: 0.5,
+      leverage: 3,
+      marginUsdt: 100,
+      notionalUsdt: 300,
+      quantity: 3,
+      riskUsdt: 10,
+      remainingRatio: 0,
+      realizedPnlUsdt: 15,
+      unrealizedPnlUsdt: 0,
+      totalPnlUsdt: 15,
+      pnlPctOnMargin: 15,
+      rMultiple: 1.5,
+      feesPaidUsdt: 0.2,
+      confidence: 52,
+      rawScore: 0.25,
+      regime: 'TRENDING_UP',
+      factorScores: { hurst_entropy: 0.8 },
+      executionMode: 'paper',
+      learned: false,
+      reasonsFa: [],
+    });
+    expect(afterReal.gradeStats.C.wins).toBe(1);
+    expect(afterReal.archetypeStats.MAJOR.wins).toBe(1);
+  });
+
+  it('recovers from inverted SL in paper channel signals and respects v4 default settings', async () => {
+    const { createDefaultSettings, CURRENT_SETTINGS_VERSION } = await import('../../services/storage');
+    const { createSignalFromChannel } = await import('../tracker');
+    const defaults = createDefaultSettings();
+    expect(CURRENT_SETTINGS_VERSION).toBe(4);
+    expect(defaults.paperTradeSource).toBe('both');
+    expect(defaults.liveTradeSource).toBe('off');
+    expect(defaults.risk.channelOpenAllWithoutFilter).toBe(true);
+    expect(defaults.risk.paperOpenLowScore).toBe(true);
+
+    const chSig = createSignalFromChannel({
+      parsed: {
+        symbol: 'ETHUSDT',
+        side: 'LONG',
+        entry: 3000,
+        entryRange: null,
+        isMarket: false,
+        stopLoss: 3200, // inverted typo from a channel!
+        takeProfits: [3150],
+        leverage: 3,
+        channelName: 'کانال بله',
+        source: 'bale',
+        rawText: 'ETH LONG',
+        confidence: 0.9,
+        receivedAt: Date.now(),
+      },
+      marketPrice: 3000,
+      timeframe: '15m',
+      balanceUsdt: 1000,
+      risk: defaults.risk,
+      executionMode: 'paper',
+    });
+    expect(chSig.initialStopLoss).toBeLessThan(chSig.entry);
   });
 });
