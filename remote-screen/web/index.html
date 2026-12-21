@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>Remote Screen — کنترل گوشی با صفحه‌شکسته</title>
+<style>
+  :root{
+    --bg:#080b14; --panel:#0f1725; --panel2:#131d30; --line:#1e2b42;
+    --fg:#e8eefc; --dim:#8ea0bd; --accent:#37d6b0; --accent2:#6aa8ff;
+    --danger:#ff6b6b; --warn:#ffc861;
+    --radius:16px;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{
+    background:radial-gradient(1200px 800px at 70% -10%, #16233c 0%, var(--bg) 55%) fixed;
+    color:var(--fg); font-family:"Vazirmatn","Segoe UI",Tahoma,system-ui,sans-serif;
+    overflow:hidden; user-select:none;
+  }
+  .app{display:flex;flex-direction:column;height:100%;height:100dvh}
+
+  /* ---------- header ---------- */
+  header{
+    display:flex;align-items:center;gap:10px;padding:10px 12px;
+    background:linear-gradient(180deg,rgba(15,23,37,.96),rgba(15,23,37,.72));
+    border-bottom:1px solid var(--line); backdrop-filter:blur(8px); z-index:5;
+  }
+  .brand{font-weight:700;font-size:14px;letter-spacing:.2px;display:flex;align-items:center;gap:7px}
+  .brand i{
+    width:9px;height:9px;border-radius:3px;background:var(--accent);
+    box-shadow:0 0 12px var(--accent);display:inline-block
+  }
+  .pill{
+    display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dim);
+    background:var(--panel2);border:1px solid var(--line);border-radius:999px;
+    padding:5px 10px;margin-inline-start:auto;max-width:52vw;overflow:hidden;
+    white-space:nowrap;text-overflow:ellipsis
+  }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:0 0 auto}
+  .dot.ok{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+  .dot.mock{background:var(--accent2);box-shadow:0 0 8px var(--accent2)}
+  .icon-btn{
+    width:36px;height:36px;border-radius:11px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--fg);font-size:16px;display:grid;place-items:center;
+    cursor:pointer;flex:0 0 auto
+  }
+  .icon-btn:active{transform:scale(.95)}
+  .icon-btn.on{border-color:var(--accent);color:var(--accent)}
+
+  /* ---------- stage ---------- */
+  main{flex:1;min-height:0;display:grid;place-items:center;padding:10px;position:relative}
+  #stage{
+    position:relative;border-radius:22px;overflow:hidden;
+    background:#05070d;border:1px solid var(--line);
+    box-shadow:0 18px 50px rgba(0,0,0,.6), 0 0 0 6px rgba(255,255,255,.02);
+    aspect-ratio:9/19.5; height:100%; max-height:100%; max-width:100%;
+    touch-action:none; cursor:crosshair;
+  }
+  #stage.fitw{height:auto;width:100%}
+  #screen{width:100%;height:100%;display:block;object-fit:fill;background:#05070d}
+  #trail{position:absolute;inset:0;pointer-events:none}
+  .ripple{
+    position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;
+    border:2px solid var(--accent);pointer-events:none;animation:rip .45s ease-out forwards
+  }
+  @keyframes rip{from{transform:scale(.4);opacity:1}to{transform:scale(2.1);opacity:0}}
+  .empty{
+    position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+    padding:22px;font-size:12.5px;color:var(--dim);line-height:2;background:#070b13
+  }
+  .empty b{display:block;color:var(--fg);font-size:14px;margin-bottom:6px}
+  .spin{
+    position:absolute;top:10px;left:10px;font-size:10.5px;color:var(--dim);
+    background:rgba(8,11,20,.6);border:1px solid var(--line);border-radius:8px;padding:3px 7px
+  }
+
+  /* ---------- toolbar ---------- */
+  footer{
+    padding:8px 8px calc(8px + var(--safe-b));border-top:1px solid var(--line);
+    background:linear-gradient(0deg,rgba(15,23,37,.98),rgba(15,23,37,.8));
+    display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;z-index:5
+  }
+  footer::-webkit-scrollbar{display:none}
+  .tb{
+    flex:1 0 auto;min-width:52px;height:50px;border-radius:14px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--fg);display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:2px;font-size:9.5px;color:var(--dim);
+    cursor:pointer;padding:0 8px
+  }
+  .tb span.g{font-size:17px;line-height:1;color:var(--fg)}
+  .tb:active{background:#1b2740;transform:translateY(1px)}
+  .tb.active{border-color:var(--accent);color:var(--accent)}
+
+  /* ---------- drawer ---------- */
+  #scrim{position:fixed;inset:0;background:rgba(2,4,8,.6);opacity:0;pointer-events:none;
+    transition:opacity .2s;z-index:40}
+  #scrim.show{opacity:1;pointer-events:auto}
+  #drawer{
+    position:fixed;inset-inline-start:0;top:0;bottom:0;width:min(420px,92vw);z-index:50;
+    background:var(--panel);border-inline-end:1px solid var(--line);
+    transform:translateX(-102%);transition:transform .24s cubic-bezier(.3,.9,.3,1);
+    display:flex;flex-direction:column
+  }
+  html[dir=rtl] #drawer{inset-inline-start:auto;inset-inline-end:0;transform:translateX(102%);
+    border-inline-end:0;border-inline-start:1px solid var(--line)}
+  #drawer.show{transform:translateX(0)}
+  .drawer-head{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);gap:8px}
+  .drawer-head b{font-size:13.5px}
+  .tabs{display:flex;gap:6px;padding:10px 12px 0;flex-wrap:wrap}
+  .tab{
+    font-size:11.5px;padding:7px 11px;border-radius:999px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--dim);cursor:pointer
+  }
+  .tab.on{color:#08131a;background:var(--accent);border-color:var(--accent);font-weight:700}
+  .drawer-body{flex:1;overflow-y:auto;padding:12px 14px 24px;font-size:12.5px;line-height:1.95}
+  .pane{display:none}
+  .pane.on{display:block}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font-size:12px;margin:8px 0 14px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0;word-break:break-all}
+  pre{
+    background:#070b13;border:1px solid var(--line);border-radius:12px;padding:10px;
+    font-size:11px;line-height:1.7;white-space:pre-wrap;word-break:break-word;
+    max-height:260px;overflow:auto;direction:ltr;text-align:left
+  }
+  input[type=text],input[type=password],textarea{
+    width:100%;background:#0a1120;border:1px solid var(--line);border-radius:11px;
+    color:var(--fg);padding:10px 12px;font-size:13px;font-family:inherit;outline:none
+  }
+  input:focus,textarea:focus{border-color:var(--accent2)}
+  .row{display:flex;gap:8px;margin:8px 0}
+  .row>*{flex:1}
+  .btn{
+    border:1px solid var(--line);background:var(--panel2);color:var(--fg);
+    border-radius:11px;padding:10px 12px;font-size:12.5px;cursor:pointer;font-family:inherit
+  }
+  .btn.primary{background:var(--accent);color:#062018;border-color:var(--accent);font-weight:700}
+  .btn.ghost{background:transparent}
+  .btn:active{transform:scale(.98)}
+  ol,ul{padding-inline-start:18px;margin:6px 0}
+  li{margin:5px 0}
+  .note{
+    background:rgba(255,200,97,.08);border:1px solid rgba(255,200,97,.3);
+    border-radius:12px;padding:10px 12px;font-size:12px;color:#ffe0a8;margin:10px 0
+  }
+  .ok{border-color:rgba(55,214,176,.35);background:rgba(55,214,176,.08);color:#b8f5e6}
+  .chap{color:var(--accent);font-weight:700;display:block;margin-top:12px}
+  kbd{
+    background:#0a1120;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;
+    padding:1px 6px;font-size:11px;font-family:ui-monospace,monospace
+  }
+  code{background:#0a1120;border:1px solid var(--line);border-radius:6px;padding:1px 5px;
+    font-family:ui-monospace,monospace;font-size:11.5px;direction:ltr;display:inline-block}
+  #toast{
+    position:fixed;bottom:calc(74px + var(--safe-b));inset-inline:0;margin:auto;width:max-content;
+    max-width:90vw;background:#0d1626;border:1px solid var(--line);color:var(--fg);
+    padding:9px 14px;border-radius:12px;font-size:12px;opacity:0;transform:translateY(8px);
+    transition:.2s;z-index:60;pointer-events:none
+  }
+  #toast.show{opacity:1;transform:translateY(0)}
+  #kbDock{display:none;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel);gap:6px}
+  #kbDock.show{display:flex}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><i></i> Remote Screen</div>
+    <div class="pill"><span class="dot" id="dot"></span><span id="statusText">در حال بررسی…</span></div>
+    <button class="icon-btn" id="menuBtn" title="منو">☰</button>
+  </header>
+
+  <main>
+    <div id="stage">
+      <img id="screen" alt="صفحه گوشی">
+      <svg id="trail" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <polyline id="trailLine" fill="none" stroke="#37d6b0" stroke-width="0.8"
+                  stroke-linecap="round" stroke-linejoin="round" points=""></polyline>
+      </svg>
+      <div class="empty" id="empty">
+        <div>
+          <b>هنوز تصویری نمی‌آید</b>
+          اتصال USB و روشن‌بودن «اشکال‌زدایی USB» را بررسی کنید،<br>
+          یا از منو ← «اتصال» دوباره تلاش کنید.
+        </div>
+      </div>
+      <div class="spin" id="spin" hidden></div>
+    </div>
+  </main>
+
+  <div id="kbDock">
+    <input type="text" id="textInput" placeholder="متنی که می‌خواهید در گوشی تایپ شود…" autocomplete="off">
+    <button class="btn primary" id="sendText">ارسال</button>
+    <button class="btn" id="sendEnter">Enter</button>
+    <button class="btn" id="sendBackspace">⌫</button>
+  </div>
+
+  <footer>
+    <div class="tb" data-key="back"><span class="g">◁</span>بازگشت</div>
+    <div class="tb" data-key="home"><span class="g">⌂</span>خانه</div>
+    <div class="tb" data-key="recents"><span class="g">▣</span>برنامه‌ها</div>
+    <div class="tb" data-key="power"><span class="g">⏻</span>پاور</div>
+    <div class="tb" data-key="volup"><span class="g">🔊</span>صدا+</div>
+    <div class="tb" data-key="voldown"><span class="g">🔉</span>صدا−</div>
+    <div class="tb" id="kbBtn"><span class="g">⌨</span>تایپ</div>
+    <div class="tb" id="fullBtn"><span class="g">⤢</span>تمام‌صفحه</div>
+    <div class="tb" id="shotBtn"><span class="g">📷</span>اسکرین‌شات</div>
+    <div class="tb" id="menuBtn2"><span class="g">☰</span>منو</div>
+  </footer>
+</div>
+
+<div id="scrim"></div>
+<aside id="drawer">
+  <div class="drawer-head">
+    <b>پنل کنترل</b>
+    <button class="icon-btn" id="closeDrawer" style="margin-inline-start:auto">✕</button>
+  </div>
+  <div class="tabs">
+    <div class="tab on" data-pane="conn">اتصال</div>
+    <div class="tab" data-pane="guide">راهنما</div>
+    <div class="tab" data-pane="lock">قفل/بیدار</div>
+    <div class="tab" data-pane="term">ترمینال</div>
+  </div>
+  <div class="drawer-body">
+    <div class="pane on" id="pane-conn">
+      <dl class="kv">
+        <dt>وضعیت</dt><dd id="kStatus">—</dd>
+        <dt>مدل</dt><dd id="kModel">—</dd>
+        <dt>اندروید</dt><dd id="kAndroid">—</dd>
+        <dt>رزولوشن</dt><dd id="kSize">—</dd>
+        <dt>نرخ فریم</dt><dd id="kFps">—</dd>
+        <dt>سریال</dt><dd id="kSerial">—</dd>
+        <dt>ابزار adb</dt><dd id="kAdb">—</dd>
+      </dl>
+      <div class="row">
+        <button class="btn primary" id="refreshBtn">به‌روزرسانی وضعیت</button>
+        <button class="btn" id="diagBtn">خروجی عیب‌یابی</button>
+      </div>
+      <pre id="diagOut" hidden></pre>
+      <p class="note" id="connHint" hidden></p>
+    </div>
+
+    <div class="pane" id="pane-guide">
+      <span class="chap">۱. گوشی خراب: اشکال‌زدایی USB را روشن کنید (یک‌بار)</span>
+      <ol>
+        <li>با کابل USB به گوشی/کامپیوترِ کمکی وصلش کنید.</li>
+        <li>اگر قبلاً روشن بوده، کاری لازم نیست؛ فقط پنجره‌ی «Allow USB debugging?» باید تأیید شود.</li>
+        <li>اگر روشن نیست: از موس USB با مبدل OTG روی گوشی خراب استفاده کنید و مسیر
+          <code>Settings → About phone → Build number ×7 → System → Developer options → USB debugging</code>
+          را انتخاب کنید.</li>
+      </ol>
+      <span class="chap">۲. گوشی کمکی: پل را اجرا کنید</span>
+      <ol>
+        <li>کامپیوتر: <code>python3 bridge.py</code></li>
+        <li>گوشی اندروید دوم (Termux): <code>bash setup-termux.sh</code> و بعد
+          <code>python bridge.py --adb termux-adb</code></li>
+      </ol>
+      <span class="chap">۳. کنترل</span>
+      <ol>
+        <li>همین صفحه را باز کنید (روی همان دستگاه: <code>localhost:8080</code>، از دستگاه دیگر: IP دستگاه کمکی).</li>
+        <li>لمس = کلیک، کشیدن = سوایپ، نگه‌داشتن = لمس طولانی.</li>
+        <li>با دکمه‌های پایین، «بازگشت/خانه/پاور/صدا» را بزنید و با دکمه‌ی «تایپ» متن وارد کنید.</li>
+      </ol>
+      <p class="note ok">نکته: با دکمه‌ی «قفل/بیدار» می‌توانید صفحه را روشن کنید، قفل را بالا بکشید و PIN را بزنید.</p>
+    </div>
+
+    <div class="pane" id="pane-lock">
+      <p>صفحه اغلب بعد از قطع کابل خاموش است. اول بیدارش کنید:</p>
+      <div class="row">
+        <button class="btn" data-act="wake">بیدار کردن</button>
+        <button class="btn" data-act="stayon">روشن نگه‌داشتن</button>
+      </div>
+      <p>اگر گوشی قفل است، قفل را بالا بکشید و سپس کد/PIN را بفرستید:</p>
+      <div class="row">
+        <input type="password" id="pinInput" placeholder="PIN یا رمز عددی">
+      </div>
+      <div class="row">
+        <button class="btn primary" id="unlockBtn">باز کردن قفل</button>
+      </div>
+      <p class="note">برای الگو (Pattern) نمی‌شود مستقیم عدد فرستاد؛ از دکمه‌های جهت‌دار در ترمینال استفاده کنید:
+        <code>input keyevent 19/20/21/22</code> و برای هر نقطه <code>input keyevent 66</code>.</p>
+      <div class="row">
+        <button class="btn" data-act="rotate">چرخش صفحه</button>
+        <button class="btn" data-act="autoRotate">چرخش خودکار</button>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-term">
+      <p>هر دستور <code>adb shell</code> را می‌توانید اجرا کنید:</p>
+      <div class="row">
+        <input type="text" id="shellCmd" placeholder="مثلاً: pm list packages | grep whatsapp" dir="ltr">
+      </div>
+      <div class="row">
+        <button class="btn primary" id="runShell">اجرا</button>
+        <button class="btn" id="clearShell">پاک کردن</button>
+      </div>
+      <pre id="shellOut" dir="ltr">—</pre>
+    </div>
+  </div>
+</aside>
+<div id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const stage = $("stage"), img = $("screen"), empty = $("empty"), spin = $("spin");
+  const dot = $("dot"), statusText = $("statusText"), trailLine = $("trailLine");
+
+  const token = new URLSearchParams(location.search).get("t") || sessionStorage.getItem("bridgeToken") || "";
+  if (token) sessionStorage.setItem("bridgeToken", token);
+
+  let devW = 720, devH = 1560, fps = 0, connected = false, lastFrameAt = 0, fetching = false;
+
+  const api = (path, body) => fetch(path + (token ? (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(token) : ""), body === undefined
+    ? {cache: "no-store", headers: {"X-Token": token}}
+    : {method: "POST", cache: "no-store", headers: {"Content-Type": "application/json", "X-Token": token},
+       body: JSON.stringify(body)});
+
+  function toast(msg, ms = 1800) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), ms);
+  }
+
+  /* ---------------- state ---------------- */
+  async function refreshState() {
+    try {
+      const r = await api("/api/state");
+      const s = await r.json();
+      const st = s.status || "unknown";
+      connected = st === "device";
+      dot.className = "dot " + (connected ? (s.mock ? "mock" : "ok") : (st === "unauthorized" ? "warn" : ""));
+      statusText.textContent = connected
+        ? `${s.model || "Android"} · ${s.width || "?"}×${s.height || "?"}` + (s.mock ? " · حالت دمو" : "")
+        : (st === "unauthorized" ? "در انتظار تأیید روی گوشی" :
+           st === "no-device" ? "گوشی وصل نیست" :
+           st === "offline" ? "اتصال قطع است" :
+           st === "error" ? "خطای adb" : "در حال بررسی…");
+      if (s.width && s.height) { devW = s.width; devH = s.height; setAspect(); }
+      $("kStatus").textContent = st;
+      $("kModel").textContent = s.model || "—";
+      $("kAndroid").textContent = s.android || "—";
+      $("kSize").textContent = s.width ? `${s.width}×${s.height}` : "—";
+      $("kFps").textContent = s.fps != null ? s.fps + " fps" : "—";
+      $("kSerial").textContent = s.serial || "—";
+      $("kAdb").textContent = s.adb || "—";
+      const hint = $("connHint");
+      if (s.hint || s.error) { hint.hidden = false; hint.textContent = s.hint || s.error; }
+      else hint.hidden = true;
+      if (!connected) showEmpty(true);
+    } catch (e) {
+      statusText.textContent = "پل پاسخ نمی‌دهد";
+      dot.className = "dot";
+    }
+  }
+
+  function setAspect() {
+    const ar = devW / devH;
+    const portrait = ar <= 1;
+    stage.classList.toggle("fitw", !portrait);
+    stage.style.aspectRatio = portrait ? `${devW}/${devH}` : `${devW}/${devH}`;
+  }
+
+  function showEmpty(on) { empty.style.display = on ? "grid" : "none"; }
+
+  /* ---------------- frame stream ---------------- */
+  let prevURL = null;
+  async function pump() {
+    if (fetching) return;
+    fetching = true;
+    try {
+      const r = await api("/api/frame");
+      if (r.status === 200) {
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        img.src = url;
+        const old = prevURL; prevURL = url;
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 1500);
+        img.style.visibility = "visible";
+        showEmpty(false);
+        const f = parseFloat(r.headers.get("X-Fps") || "0");
+        if (f) fps = f;
+        lastFrameAt = performance.now();
+        spin.textContent = `${fps ? fps.toFixed(1) : "?"} fps · ${devW}×${devH}`;
+        spin.hidden = false;
+      } else {
+        if (r.status === 502) {
+          const j = await r.json().catch(() => ({}));
+          spin.textContent = "خطا: " + (j.error || "بدون تصویر");
+        }
+        if (performance.now() - lastFrameAt > 2500) { showEmpty(true); spin.hidden = true; }
+      }
+    } catch (e) {
+      if (performance.now() - lastFrameAt > 2500) { showEmpty(true); }
+    } finally {
+      fetching = false;
+    }
+    setTimeout(pump, 40);
+  }
+
+  /* ---------------- input ---------------- */
+  async function doAction(name, payload = {}) {
+    try {
+      const r = await api("/api/do/" + name, payload);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        toast("خطا: " + (j.error || r.status));
+        return null;
+      }
+      return await r.json().catch(() => ({}));
+    } catch (e) { toast("ارتباط با پل قطع شد"); return null; }
+  }
+
+  function pointOf(ev) {
+    const r = stage.getBoundingClientRect();
+    const x = Math.round((ev.clientX - r.left) / r.width * devW);
+    const y = Math.round((ev.clientY - r.top) / r.height * devH);
+    return {x: Math.max(0, Math.min(devW - 1, x)), y: Math.max(0, Math.min(devH - 1, y))};
+  }
+
+  function ripple(p) {
+    const r = stage.getBoundingClientRect();
+    const el = document.createElement("div");
+    el.className = "ripple";
+    el.style.left = (p.x / devW * 100) + "%";
+    el.style.top = (p.y / devH * 100) + "%";
+    stage.appendChild(el);
+    setTimeout(() => el.remove(), 500);
+  }
+
+  let drag = null, longTimer = null, longFired = false;
+
+  stage.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === "mouse") return;
+    stage.setPointerCapture(ev.pointerId);
+    const p = pointOf(ev);
+    drag = {start: p, last: p, t0: performance.now(), moved: false, id: ev.pointerId};
+    longFired = false;
+    trailLine.setAttribute("points", "");
+    ripple(p);
+    longTimer = setTimeout(() => {
+      if (drag && !drag.moved) {
+        longFired = true;
+        doAction("longpress", {x: drag.start.x, y: drag.start.y, ms: 750});
+        if (navigator.vibrate) navigator.vibrate(25);
+      }
+    }, 620);
+  });
+
+  stage.addEventListener("pointermove", (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const p = pointOf(ev);
+    const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+    if (Math.hypot(dx, dy) > 14) { drag.moved = true; clearTimeout(longTimer); }
+    drag.last = p;
+    if (drag.moved) {
+      const pts = [[drag.start.x / devW * 100, drag.start.y / devH * 100],
+                   [p.x / devW * 100, p.y / devH * 100]];
+      trailLine.setAttribute("points", pts.map(q => q[0].toFixed(2) + "," + q[1].toFixed(2)).join(" "));
+    }
+  });
+
+  stage.addEventListener("pointerup", (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    clearTimeout(longTimer);
+    const p = pointOf(ev);
+    const dt = performance.now() - drag.t0;
+    const dist = Math.hypot(p.x - drag.start.x, p.y - drag.start.y);
+    trailLine.setAttribute("points", "");
+    if (!longFired) {
+      if (dist > 14) {
+        const ms = Math.max(80, Math.min(1200, Math.round(dt)));
+        doAction("swipe", {x1: drag.start.x, y1: drag.start.y, x2: p.x, y2: p.y, ms});
+      } else if (dt < 620) {
+        doAction("tap", {x: drag.start.x, y: drag.start.y});
+      }
+    }
+    drag = null;
+  });
+
+  stage.addEventListener("pointercancel", () => { clearTimeout(longTimer); drag = null;
+    trailLine.setAttribute("points", ""); });
+
+  /* ---------------- toolbar ---------------- */
+  document.querySelectorAll("[data-key]").forEach((el) => {
+    el.addEventListener("click", () => doAction("key", {key: el.dataset.key}));
+  });
+  document.querySelectorAll("[data-act]").forEach((el) => {
+    el.addEventListener("click", () => { doAction(el.dataset.act); toast("انجام شد"); });
+  });
+
+  $("kbBtn").addEventListener("click", () => {
+    $("kbDock").classList.toggle("show");
+    $("kbBtn").classList.toggle("active");
+    if ($("kbDock").classList.contains("show")) $("textInput").focus();
+  });
+  $("sendText").addEventListener("click", async () => {
+    const v = $("textInput").value;
+    if (!v) return;
+    await doAction("text", {text: v});
+    $("textInput").value = "";
+  });
+  $("textInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("sendText").click(); }
+  });
+  $("sendEnter").addEventListener("click", () => doAction("key", {key: "enter"}));
+  $("sendBackspace").addEventListener("click", () => doAction("key", {key: "del"}));
+
+  $("fullBtn").addEventListener("click", () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  });
+  $("shotBtn").addEventListener("click", () => {
+    if (!connected) return toast("گوشی وصل نیست");
+    window.location.href = "/api/screenshot" + (token ? "?t=" + encodeURIComponent(token) : "");
+  });
+
+  /* ---------------- drawer ---------------- */
+  const drawer = $("drawer"), scrim = $("scrim");
+  const openDrawer = (on) => { drawer.classList.toggle("show", on); scrim.classList.toggle("show", on); };
+  $("menuBtn").addEventListener("click", () => openDrawer(true));
+  $("menuBtn2").addEventListener("click", () => openDrawer(true));
+  $("closeDrawer").addEventListener("click", () => openDrawer(false));
+  scrim.addEventListener("click", () => openDrawer(false));
+
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
+      document.querySelectorAll(".pane").forEach((p) =>
+        p.classList.toggle("on", p.id === "pane-" + t.dataset.pane));
+    });
+  });
+
+  $("refreshBtn").addEventListener("click", async () => { await refreshState(); toast("به‌روز شد"); });
+  $("diagBtn").addEventListener("click", async () => {
+    const out = $("diagOut");
+    out.hidden = false; out.textContent = "…";
+    const r = await api("/api/diag");
+    out.textContent = await r.text();
+  });
+
+  $("unlockBtn").addEventListener("click", async () => {
+    const pin = $("pinInput").value.trim();
+    await doAction("unlock", {pin});
+    toast(pin ? "بیدار شد، قفل باز شد، PIN ارسال شد" : "بیدار شد و قفل بالا کشیده شد");
+  });
+
+  $("runShell").addEventListener("click", async () => {
+    const cmd = $("shellCmd").value.trim();
+    if (!cmd) return;
+    const out = $("shellOut");
+    out.textContent = "$ " + cmd + "\n…";
+    const res = await doAction("shell", {cmd});
+    out.textContent = "$ " + cmd + "\n" + ((res && res.output) || "(بدون خروجی)");
+  });
+  $("shellCmd").addEventListener("keydown", (e) => { if (e.key === "Enter") $("runShell").click(); });
+  $("clearShell").addEventListener("click", () => { $("shellOut").textContent = "—"; });
+
+  /* ---------------- keyboard shortcuts (desktop) ---------------- */
+  window.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    const map = {Escape: "back", Backspace: "back", Home: "home", F5: null};
+    if (e.key === "Escape") { doAction("key", {key: "back"}); e.preventDefault(); }
+    else if (e.key === "Home") { doAction("key", {key: "home"}); e.preventDefault(); }
+    else if (e.key === "F2") { doAction("key", {key: "power"}); e.preventDefault(); }
+    else if (e.key === "F3") { doAction("key", {key: "volup"}); e.preventDefault(); }
+    else if (e.key === "F4") { doAction("key", {key: "voldown"}); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { doAction("swipe", {x1: devW / 2, y1: devH * 0.7, x2: devW / 2, y2: devH * 0.35, ms: 180}); e.preventDefault(); }
+    else if (e.key === "ArrowDown") { doAction("swipe", {x1: devW / 2, y1: devH * 0.35, x2: devW / 2, y2: devH * 0.7, ms: 180}); e.preventDefault(); }
+  });
+
+  /* ---------------- boot ---------------- */
+  setAspect();
+  showEmpty(true);
+  refreshState();
+  setInterval(refreshState, 3000);
+  pump();
+})();
+</script>
+</body>
+</html>

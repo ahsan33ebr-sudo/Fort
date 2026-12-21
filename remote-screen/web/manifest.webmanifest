@@ -1,0 +1,12 @@
+{
+  "name": "Remote Screen — کنترل گوشی با صفحه‌شکسته",
+  "short_name": "Remote Screen",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#080b14",
+  "theme_color": "#0b1020",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
