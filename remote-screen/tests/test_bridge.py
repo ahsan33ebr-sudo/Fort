@@ -238,6 +238,32 @@ class MockModeTests(unittest.TestCase):
         self.assertEqual(self.h.post("/api/batch", steps)[0], 200)
 
 
+class BootstrapTests(unittest.TestCase):
+    """bootstrap.py must run to completion against the fake device."""
+
+    def test_bootstrap_configures_device(self):
+        tmp = tempfile.mkdtemp()
+        log = os.path.join(tmp, "adb.log")
+        open(log, "w").close()
+        env = dict(os.environ, FAKE_ADB_LOG=log, FAKE_ADB_STATE="device")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "bootstrap.py"),
+             "--adb", os.path.join(HERE, "fake_adb.py")],
+            cwd=tmp, env=env, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(tmp, "device-info.txt")))
+        with open(log, encoding="utf-8") as fh:
+            joined = "\n".join(" ".join(json.loads(line)) for line in fh if line.strip())
+        for expected in (
+            "stay_on_while_plugged_in 7",
+            "locksettings set-disabled true",
+            "screen_off_timeout 2147483647",
+            "accelerometer_rotation 0",
+        ):
+            self.assertIn(expected, joined)
+
+
 class NoDeviceTests(unittest.TestCase):
     def test_unauthorized_is_reported(self):
         tmp = tempfile.mkdtemp()
