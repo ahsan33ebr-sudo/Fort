@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16061f">
+<meta name="description" content="تبریک شب یلدا برای ریحانه جان — با انیمیشن افتادن و شکافتن انار و ورود به صفحهٔ اصلی تبریک">
+<title>شب یلدا مبارک ریحانه جان 🌙</title>
+<style>
+  :root{
+    --night:#16061f;
+    --night2:#2a0a2e;
+    --wine:#5c0f22;
+    --pom:#e01e37;
+    --pom-dark:#9d1228;
+    --ruby:#ff2e4d;
+    --gold:#f7c948;
+    --gold2:#ffdf8e;
+    --cream:#fff3d6;
+    --green:#2f6b3c;
+    --glass:rgba(255,255,255,.08);
+    --glass-border:rgba(255,243,214,.22);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:"Vazirmatn","Tahoma","Segoe UI",system-ui,sans-serif;
+    background:var(--night);
+    color:var(--cream);
+    overflow-x:hidden;
+    min-height:100vh;
+  }
+  button{font-family:inherit;cursor:pointer}
+  ::selection{background:var(--pom);color:#fff}
+
+  /* ======================= INTRO / STAGE ======================= */
+  #introStage{
+    position:fixed;inset:0;z-index:60;overflow:hidden;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% 108%, rgba(201,24,58,.35), transparent 60%),
+      radial-gradient(ellipse 70% 45% at 78% -10%, rgba(247,201,72,.14), transparent 60%),
+      linear-gradient(180deg,#0d0418 0%,#1d0730 38%,#3a0a2b 68%,#57102a 100%);
+    transition:opacity 1s ease, transform 1s ease, filter 1s ease, visibility 1s;
+  }
+  #introStage.leaving{
+    opacity:0;transform:scale(1.14);filter:blur(10px) brightness(1.6);
+    visibility:hidden;pointer-events:none;
+  }
+  .star{
+    position:absolute;border-radius:50%;background:#fff;
+    animation:twinkle var(--tw,2.6s) ease-in-out infinite alternate;
+    pointer-events:none;
+  }
+  @keyframes twinkle{from{opacity:.25;transform:scale(.7)}to{opacity:1;transform:scale(1.25)}}
+
+  .moon{
+    position:absolute;top:34px;left:38px;width:86px;height:86px;border-radius:50%;
+    background:radial-gradient(circle at 38% 38%, #fff8dc, #f3d27a 70%, #e8b64c);
+    box-shadow:0 0 60px 14px rgba(247,201,72,.45);
+    animation:moonGlow 3.4s ease-in-out infinite alternate;
+  }
+  .moon::after{
+    content:"";position:absolute;top:12px;left:20px;width:78px;height:78px;border-radius:50%;
+    background:#1d0730;opacity:.92;
+  }
+  @keyframes moonGlow{from{box-shadow:0 0 40px 8px rgba(247,201,72,.35)}to{box-shadow:0 0 80px 22px rgba(247,201,72,.6)}}
+
+  /* درخت / شاخه‌های بالای صحنه */
+  .canopy{
+    position:absolute;top:0;left:0;width:100%;height:min(34vh,300px);
+    pointer-events:none;z-index:3;
+  }
+  .canopy svg{width:100%;height:100%;display:block}
+
+  /* برف */
+  .flake{
+    position:absolute;top:-14px;border-radius:50%;background:#fff;opacity:.85;
+    animation:flakeFall var(--dur,8s) linear infinite;
+    animation-delay:var(--del,0s);pointer-events:none;z-index:4;
+    box-shadow:0 0 6px rgba(255,255,255,.8);
+  }
+  @keyframes flakeFall{
+    0%{transform:translate3d(0,0,0) rotate(0deg)}
+    100%{transform:translate3d(var(--sway,40px),105vh,0) rotate(300deg)}
+  }
+
+  /* تپهٔ برفی زمین */
+  .ground{
+    position:absolute;bottom:-6vh;left:50%;transform:translateX(-50%);
+    width:140vw;height:26vh;border-radius:50% 50% 0 0;z-index:2;
+    background:radial-gradient(ellipse at 50% 0%, #fff7e8 0%, #f3e3cf 45%, #d9b8a6 100%);
+    box-shadow:0 -14px 44px rgba(255,200,160,.35);
+  }
+  .ground::before{
+    content:"";position:absolute;inset:0;border-radius:inherit;
+    background:
+      radial-gradient(circle 7px at 22% 34%, rgba(255,255,255,.9), transparent 70%),
+      radial-gradient(circle 4px at 64% 22%, rgba(255,255,255,.95), transparent 70%),
+      radial-gradient(circle 6px at 82% 44%, rgba(255,255,255,.85), transparent 70%);
+  }
+  .lantern{
+    position:absolute;bottom:15vh;width:44px;height:62px;z-index:5;
+    border-radius:8px 8px 12px 12px;
+    background:radial-gradient(circle at 50% 55%, #ffe9a8 0%, #ffb84d 45%, #e07b1f 100%);
+    box-shadow:0 0 34px 8px rgba(255,170,60,.55);
+    animation:flicker 1.8s ease-in-out infinite alternate;
+  }
+  .lantern::before{content:"";position:absolute;top:-12px;left:50%;transform:translateX(-50%);width:20px;height:12px;border-radius:6px 6px 0 0;background:#3a2312}
+  .lantern::after{content:"🕯️";position:absolute;inset:0;display:grid;place-items:center;font-size:22px}
+  .lantern.right{right:11%}
+  .lantern.left{left:11%;animation-delay:.7s}
+  @keyframes flicker{from{filter:brightness(.92)}to{filter:brightness(1.12)}}
+
+  /* انار آویزان */
+  #hangWrap{
+    position:absolute;left:50%;top:min(19vh,190px);z-index:6;
+    transform-origin:50% 0;
+    display:flex;flex-direction:column;align-items:center;
+    margin-left:-85px; /* نصف عرض ۱۷۰ */
+    outline:none;
+  }
+  #hangWrap.swaying{animation:sway 3.2s ease-in-out infinite alternate}
+  @keyframes sway{from{transform:rotate(-3.4deg)}to{transform:rotate(3.4deg)}}
+  .stem{
+    width:4px;height:52px;border-radius:4px;background:linear-gradient(#5a3a1a,#3a2312);
+    transform-origin:top center;position:relative;z-index:2;margin-bottom:-8px;
+  }
+  .stem::after{content:"🍃";position:absolute;top:-16px;left:-24px;font-size:20px;transform:rotate(-24deg)}
+  .pom-wrap{position:relative;width:170px;height:186px;filter:drop-shadow(0 22px 22px rgba(0,0,0,.45))}
+  .pom-wrap svg{width:100%;height:100%;display:block;overflow:visible}
+  #pomWhole{width:100%;height:100%}
+  #pomCrack{
+    position:absolute;inset:0;opacity:0;pointer-events:none;
+  }
+  #pomCrack.show{opacity:1}
+  .halves{position:absolute;inset:0;opacity:0;pointer-events:none}
+  .half{position:absolute;top:0;width:50%;height:100%}
+  .half.left{left:0}
+  .half.right{right:0;transform:scaleX(-1)}
+  .core-glow{
+    position:absolute;left:50%;top:52%;width:150px;height:150px;border-radius:50%;
+    transform:translate(-50%,-50%) scale(.2);opacity:0;pointer-events:none;
+    background:radial-gradient(circle,#ffe9a8 0%,rgba(255,92,92,.75) 38%,rgba(224,30,55,.25) 66%,transparent 74%);
+    filter:blur(2px);
+  }
+  .pom-shadow{
+    position:absolute;left:50%;bottom:9.5vh;width:170px;height:26px;margin-left:-85px;border-radius:50%;
+    background:radial-gradient(ellipse,rgba(40,5,10,.55),transparent 68%);
+    transform:scale(.35);opacity:.55;z-index:3;pointer-events:none;
+  }
+  .burst-particle{
+    position:absolute;border-radius:50%;pointer-events:none;z-index:8;
+    box-shadow:inset 0 0 4px rgba(255,255,255,.5);
+  }
+  .snowpuff{
+    position:absolute;border-radius:50%;background:rgba(255,250,240,.95);pointer-events:none;z-index:7;
+    box-shadow:0 0 10px rgba(255,255,255,.8);
+  }
+
+  .intro-ui{
+    position:absolute;left:50%;top:57%;transform:translateX(-50%);
+    text-align:center;z-index:9;width:min(92vw,620px);
+    transition:opacity .45s ease, transform .45s ease;
+  }
+  .intro-ui.gone{opacity:0;transform:translateX(-50%) translateY(18px) scale(.96);pointer-events:none}
+  .intro-eyebrow{
+    display:inline-block;padding:6px 18px;border-radius:999px;font-size:.92rem;font-weight:700;
+    background:rgba(247,201,72,.14);border:1px solid rgba(247,201,72,.45);color:var(--gold2);
+    letter-spacing:.4px;margin-bottom:14px;
+  }
+  .intro-title{
+    font-size:clamp(1.9rem,6vw,3.4rem);font-weight:900;line-height:1.25;
+    text-shadow:0 6px 30px rgba(0,0,0,.6);
+  }
+  .intro-title .name{
+    background:linear-gradient(120deg,var(--gold2),var(--gold),#ff9d5c);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .intro-sub{margin:12px auto 24px;font-size:clamp(1rem,2.6vw,1.2rem);color:#ffe9d2;opacity:.94;line-height:1.9}
+  .drop-btn{
+    border:none;color:#fff;font-weight:900;font-size:1.15rem;
+    padding:15px 38px;border-radius:999px;
+    background:linear-gradient(135deg,#ff2e4d,#b30f2c);
+    box-shadow:0 14px 34px rgba(224,30,55,.5), inset 0 2px 0 rgba(255,255,255,.35);
+    display:inline-flex;align-items:center;gap:10px;
+    transition:transform .2s ease, box-shadow .2s ease;
+    animation:pulseBtn 1.8s ease-in-out infinite;
+  }
+  .drop-btn:hover{transform:translateY(-3px) scale(1.03);box-shadow:0 20px 44px rgba(224,30,55,.65), inset 0 2px 0 rgba(255,255,255,.35)}
+  .drop-btn:active{transform:translateY(1px) scale(.98)}
+  @keyframes pulseBtn{
+    0%,100%{box-shadow:0 14px 34px rgba(224,30,55,.5),0 0 0 0 rgba(255,46,77,.45)}
+    50%{box-shadow:0 14px 34px rgba(224,30,55,.55),0 0 0 16px rgba(255,46,77,0)}
+  }
+  .intro-hint{margin-top:14px;font-size:.88rem;opacity:.75}
+
+  .flash{
+    position:absolute;inset:0;z-index:20;pointer-events:none;opacity:0;
+    background:radial-gradient(circle at 50% 72%, rgba(255,240,190,.95), rgba(255,120,120,.35) 34%, transparent 68%);
+  }
+
+  /* ======================= MAIN PAGE ======================= */
+  #mainPage{
+    position:relative;z-index:1;opacity:0;transform:scale(.965);
+    transition:opacity .9s ease .15s, transform .9s ease .15s;
+    background:
+      radial-gradient(ellipse 80% 40% at 50% -5%, rgba(247,201,72,.16), transparent 60%),
+      radial-gradient(ellipse 70% 50% at 50% 112%, rgba(201,24,58,.28), transparent 62%),
+      linear-gradient(180deg,#16061f 0%,#2b0a30 45%,#47102c 100%);
+    min-height:100vh;padding-bottom:70px;overflow:hidden;
+  }
+  #mainPage.open{opacity:1;transform:scale(1)}
+  .bg-star{position:absolute;border-radius:50%;background:#fff;opacity:.7;animation:twinkle 3s ease-in-out infinite alternate;pointer-events:none}
+
+  .hero{position:relative;text-align:center;padding:64px 20px 10px;max-width:1000px;margin:0 auto;z-index:2}
+  .badge{
+    display:inline-flex;gap:8px;align-items:center;padding:8px 22px;border-radius:999px;
+    background:var(--glass);border:1px solid var(--glass-border);color:var(--gold2);font-weight:800;font-size:.98rem;
+    backdrop-filter:blur(6px);
+  }
+  .hero-fruit{display:flex;justify-content:center;align-items:flex-end;gap:0;margin:26px auto 6px;position:relative}
+  .hero-fruit .wm{width:clamp(140px,26vw,210px);filter:drop-shadow(0 18px 24px rgba(0,0,0,.5));animation:bob 3.6s ease-in-out infinite alternate}
+  .hero-fruit .pom-hero{
+    width:clamp(110px,20vw,150px);margin-inline-start:-26px;cursor:pointer;background:none;border:none;
+    filter:drop-shadow(0 18px 24px rgba(0,0,0,.5));animation:bob 3.6s ease-in-out infinite alternate-reverse;
+    transition:transform .2s ease;
+  }
+  .hero-fruit .pom-hero:hover{transform:scale(1.06) rotate(-3deg)}
+  @keyframes bob{from{transform:translateY(0) rotate(-1deg)}to{transform:translateY(-10px) rotate(1deg)}}
+  .tap-note{font-size:.85rem;color:var(--gold2);opacity:.85;margin-top:2px}
+
+  h1.yalda-title{
+    font-size:clamp(2.4rem,8vw,4.6rem);font-weight:900;line-height:1.3;margin-top:16px;
+    text-shadow:0 10px 40px rgba(0,0,0,.55);
+  }
+  h1.yalda-title .w{display:inline-block;animation:wordUp .8s cubic-bezier(.2,1.4,.4,1) both}
+  @keyframes wordUp{from{opacity:0;transform:translateY(34px) rotate(2deg)}to{opacity:1;transform:none}}
+  .gold-text{
+    background:linear-gradient(120deg,var(--gold2),var(--gold),#ff9d5c,var(--gold2));
+    background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:shine 4s linear infinite;
+  }
+  @keyframes shine{to{background-position:200% center}}
+  .reyhaneh-name{
+    background:linear-gradient(120deg,#ff8fa3,var(--ruby),#ff7a59);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .hero-poem{
+    margin:20px auto 0;max-width:680px;font-size:clamp(1.05rem,2.8vw,1.3rem);line-height:2.15;color:#ffe9d2;
+  }
+  .hero-poem .hemistich{display:block}
+  .cta-row{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:32px}
+  .cta{
+    border:none;border-radius:999px;padding:14px 30px;font-weight:900;font-size:1.05rem;color:#fff;
+    display:inline-flex;align-items:center;gap:9px;transition:transform .2s ease, box-shadow .2s ease;
+  }
+  .cta:hover{transform:translateY(-3px)}
+  .cta:active{transform:scale(.97)}
+  .cta-red{background:linear-gradient(135deg,#ff2e4d,#b30f2c);box-shadow:0 12px 30px rgba(224,30,55,.45)}
+  .cta-gold{background:linear-gradient(135deg,#f7c948,#e08a1e);color:#3a1c00;box-shadow:0 12px 30px rgba(247,201,72,.35)}
+  .cta-ghost{background:var(--glass);border:1px solid var(--glass-border);color:var(--cream);backdrop-filter:blur(6px)}
+
+  .wishes{
+    max-width:1040px;margin:56px auto 0;padding:0 20px;
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;position:relative;z-index:2;
+  }
+  .wish-card{
+    background:var(--glass);border:1px solid var(--glass-border);border-radius:24px;
+    padding:28px 24px;text-align:center;backdrop-filter:blur(8px);
+    transition:transform .3s ease, border-color .3s ease, box-shadow .3s ease;
+  }
+  .wish-card:hover{transform:translateY(-8px) rotate(-.6deg);border-color:rgba(247,201,72,.55);box-shadow:0 22px 44px rgba(0,0,0,.4)}
+  .wish-icon{font-size:2.6rem;display:block;margin-bottom:12px;animation:bob 3s ease-in-out infinite alternate}
+  .wish-card h3{font-size:1.25rem;margin-bottom:10px;color:var(--gold2)}
+  .wish-card p{line-height:1.95;color:#ffe9d2;font-size:.99rem}
+
+  .fal-section{max-width:760px;margin:58px auto 0;padding:0 20px;text-align:center;position:relative;z-index:2}
+  .fal-card{
+    margin-top:22px;background:linear-gradient(160deg,rgba(255,243,214,.12),rgba(255,243,214,.04));
+    border:1px solid rgba(247,201,72,.4);border-radius:28px;padding:34px 28px;backdrop-filter:blur(8px);
+    box-shadow:0 24px 54px rgba(0,0,0,.35);
+  }
+  .fal-card.show{animation:falIn .7s cubic-bezier(.2,1.3,.4,1) both}
+  @keyframes falIn{from{opacity:0;transform:perspective(700px) rotateX(-14deg) translateY(22px)}to{opacity:1;transform:none}}
+  .fal-verse{font-size:clamp(1.15rem,3.4vw,1.5rem);line-height:2.2;font-weight:700}
+  .fal-verse .misra{display:block}
+  .fal-meaning{margin-top:16px;line-height:2;color:#ffd9a8;font-size:1rem}
+  .fal-placeholder{line-height:2;color:#ffe9d2;opacity:.85}
+  .section-title{font-size:clamp(1.6rem,5vw,2.2rem);font-weight:900}
+  .section-sub{margin-top:10px;color:#ffe9d2;opacity:.9;line-height:1.9}
+
+  .signature{margin-top:64px;text-align:center;padding:0 20px;position:relative;z-index:2}
+  .signature .rose{font-size:2rem;display:block;margin-bottom:8px;animation:bob 2.6s ease-in-out infinite alternate}
+  .signature p{line-height:2.1;font-size:1.08rem;color:#ffe9d2}
+  .signature .for-her{font-weight:900;font-size:1.3rem}
+
+  .seed-rain{
+    position:fixed;top:-24px;z-index:80;pointer-events:none;border-radius:48% 52% 55% 45%/60% 60% 40% 40%;
+    background:radial-gradient(circle at 35% 30%,#ff8fa3,var(--ruby) 55%,var(--pom-dark));
+    box-shadow:inset 0 0 5px rgba(255,255,255,.55), 0 2px 6px rgba(0,0,0,.3);
+    animation:seedFall var(--dur,3.4s) linear forwards;
+    animation-delay:var(--del,0s);
+  }
+  @keyframes seedFall{
+    0%{transform:translate3d(0,0,0) rotate(0deg);opacity:0}
+    8%{opacity:1}
+    100%{transform:translate3d(var(--sway,50px),108vh,0) rotate(560deg);opacity:.92}
+  }
+  .burst-dot{position:fixed;z-index:90;pointer-events:none;border-radius:50%}
+
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  @media (max-width:560px){
+    .moon{width:58px;height:58px;top:20px;left:18px}
+    .moon::after{width:52px;height:52px;left:14px;top:7px}
+    .pom-wrap{width:132px;height:145px}
+    #hangWrap{margin-left:-66px;top:15vh}
+    .stem{height:42px}
+    .lantern{width:34px;height:48px;bottom:13vh}
+    .lantern.right{right:5%}
+    .lantern.left{left:5%}
+    .intro-ui{top:55%}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+    html{scroll-behavior:auto}
+  }
+</style>
+</head>
+<body>
+
+<!-- ======= SVG DEFS: انار کامل ======= -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="pomSkin" cx="35%" cy="28%" r="85%">
+      <stop offset="0%" stop-color="#ff5a6e"/>
+      <stop offset="38%" stop-color="#e01e37"/>
+      <stop offset="78%" stop-color="#b30f2c"/>
+      <stop offset="100%" stop-color="#7e0a20"/>
+    </radialGradient>
+    <radialGradient id="pomSkin2" cx="65%" cy="28%" r="85%">
+      <stop offset="0%" stop-color="#ff5a6e"/>
+      <stop offset="45%" stop-color="#d81a34"/>
+      <stop offset="100%" stop-color="#8a0a21"/>
+    </radialGradient>
+    <radialGradient id="seedGrad" cx="35%" cy="30%" r="80%">
+      <stop offset="0%" stop-color="#ffb3c1"/>
+      <stop offset="45%" stop-color="#ff2e4d"/>
+      <stop offset="100%" stop-color="#a30d26"/>
+    </radialGradient>
+    <symbol id="pomWholeSym" viewBox="0 0 200 220">
+      <!-- تاج انار -->
+      <path d="M84 42 L78 14 L92 30 L100 8 L108 30 L122 14 L116 42 C108 34 92 34 84 42 Z" fill="#8a5a2b"/>
+      <path d="M88 40 L100 22 L112 40 C104 33 96 33 88 40 Z" fill="#6d421d"/>
+      <!-- بدنه -->
+      <path d="M100 38 C58 28 26 62 29 112 C32 162 60 206 100 210 C140 206 168 162 171 112 C174 62 142 28 100 38 Z" fill="url(#pomSkin)"/>
+      <!-- برجستگی ملایم پایین -->
+      <ellipse cx="100" cy="196" rx="20" ry="10" fill="#7e0a20" opacity=".55"/>
+      <!-- هایلایت -->
+      <ellipse cx="66" cy="82" rx="17" ry="30" fill="#fff" opacity=".28" transform="rotate(-18 66 82)"/>
+      <ellipse cx="60" cy="70" rx="7" ry="13" fill="#fff" opacity=".5" transform="rotate(-18 60 70)"/>
+      <!-- لکه‌های پوست -->
+      <circle cx="132" cy="96" r="4" fill="#7e0a20" opacity=".5"/>
+      <circle cx="146" cy="128" r="3" fill="#7e0a20" opacity=".45"/>
+      <circle cx="118" cy="162" r="3.5" fill="#7e0a20" opacity=".4"/>
+      <circle cx="72" cy="150" r="3" fill="#7e0a20" opacity=".4"/>
+    </symbol>
+    <symbol id="pomHalfSym" viewBox="0 0 100 220">
+      <!-- نیمهٔ پوست (نمای چپ انار؛ سمت راست آن برش خورده) -->
+      <path d="M97 38 C58 28 26 62 29 112 C32 162 60 206 97 210 L97 38 Z" fill="url(#pomSkin)"/>
+      <!-- سطح برش -->
+      <path d="M97 44 C82 66 80 92 81 118 C80 148 84 182 97 204 Z" fill="#ffd9a8"/>
+      <!-- دانه‌ها روی سطح برش -->
+      <g fill="url(#seedGrad)">
+        <circle cx="90" cy="58" r="7.5"/><circle cx="88" cy="76" r="8"/>
+        <circle cx="91" cy="95" r="8.5"/><circle cx="89" cy="114" r="8.5"/>
+        <circle cx="91" cy="133" r="8.5"/><circle cx="88" cy="152" r="8"/>
+        <circle cx="90" cy="171" r="7.5"/><circle cx="92" cy="188" r="6.5"/>
+        <circle cx="84" cy="66" r="6"/><circle cx="83" cy="105" r="6.5"/>
+        <circle cx="84" cy="143" r="6.5"/><circle cx="85" cy="180" r="5.5"/>
+      </g>
+      <g fill="#fff" opacity=".5">
+        <circle cx="87" cy="54" r="2"/><circle cx="85" cy="91" r="2.2"/>
+        <circle cx="86" cy="129" r="2.2"/><circle cx="87" cy="167" r="2"/>
+      </g>
+      <!-- هایلایت پوست -->
+      <ellipse cx="58" cy="84" rx="12" ry="24" fill="#fff" opacity=".25" transform="rotate(-16 58 84)"/>
+      <!-- تاج نیمه -->
+      <path d="M82 42 L78 18 L90 32 L97 16 L98 40 C92 34 86 35 82 42 Z" fill="#8a5a2b"/>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ======================= INTRO STAGE ======================= -->
+<section id="introStage" aria-label="صحنهٔ ورود: اناری که از درخت می‌افتد">
+  <div class="moon" aria-hidden="true"></div>
+  <div id="starsIntro" aria-hidden="true"></div>
+
+  <!-- شاخه و برگ‌ها -->
+  <div class="canopy" aria-hidden="true">
+    <svg viewBox="0 0 1200 280" preserveAspectRatio="xMidYMin slice">
+      <!-- شاخهٔ اصلی که انار از آن آویزان است -->
+      <path d="M-20 40 C260 90 420 70 600 78 C780 70 940 92 1220 36" fill="none" stroke="#3a2312" stroke-width="17" stroke-linecap="round"/>
+      <path d="M330 74 C300 40 250 26 205 30 M600 78 C590 46 560 26 522 18 M870 76 C905 44 955 30 1000 34" fill="none" stroke="#3a2312" stroke-width="9" stroke-linecap="round"/>
+      <path d="M120 58 C95 30 60 18 26 22 M1080 56 C1108 28 1144 18 1178 24" fill="none" stroke="#3a2312" stroke-width="9" stroke-linecap="round"/>
+      <!-- خوشه‌های برگ پاییزی / یلدایی -->
+      <g>
+        <circle cx="60" cy="34" r="46" fill="#7a1f2b"/><circle cx="120" cy="20" r="38" fill="#2f6b3c"/>
+        <circle cx="180" cy="42" r="34" fill="#a52a3a"/><circle cx="34" cy="72" r="30" fill="#c96f2e"/>
+        <circle cx="255" cy="30" r="36" fill="#2f6b3c"/><circle cx="320" cy="48" r="30" fill="#8a2432"/>
+        <circle cx="520" cy="20" r="34" fill="#7a1f2b"/><circle cx="565" cy="38" r="26" fill="#c96f2e"/>
+        <circle cx="650" cy="34" r="30" fill="#2f6b3c"/><circle cx="700" cy="18" r="30" fill="#a52a3a"/>
+        <circle cx="895" cy="44" r="32" fill="#8a2432"/><circle cx="955" cy="24" r="34" fill="#2f6b3c"/>
+        <circle cx="1030" cy="44" r="36" fill="#7a1f2b"/><circle cx="1105" cy="22" r="38" fill="#c96f2e"/>
+        <circle cx="1160" cy="52" r="34" fill="#2f6b3c"/>
+        <!-- انارهای کوچک آویزان برای فضاسازی -->
+        <circle cx="205" cy="86" r="15" fill="#c9183a"/><path d="M200 74 L205 64 L210 74 Z" fill="#8a5a2b"/>
+        <circle cx="1000" cy="92" r="14" fill="#c9183a"/><path d="M996 81 L1000 72 L1004 81 Z" fill="#8a5a2b"/>
+        <circle cx="118" cy="102" r="12" fill="#d81a34"/>
+      </g>
+    </svg>
+  </div>
+
+  <div class="ground" aria-hidden="true"></div>
+  <div class="lantern right" aria-hidden="true"></div>
+  <div class="lantern left" aria-hidden="true"></div>
+  <div class="pom-shadow" id="pomShadow" aria-hidden="true"></div>
+
+  <!-- انار آویزان از شاخه -->
+  <div id="hangWrap" class="swaying" role="button" tabindex="0" aria-label="انار را بینداز تا سورپرایز یلدا باز شود">
+    <div class="stem" id="pomStem" aria-hidden="true"></div>
+    <div class="pom-wrap" id="pomWrap">
+      <svg id="pomWhole" viewBox="0 0 200 220" aria-hidden="true"><use href="#pomWholeSym"/></svg>
+      <svg id="pomCrack" viewBox="0 0 200 220" aria-hidden="true">
+        <polyline points="100,46 92,82 108,112 94,146 104,182 100,206" fill="none" stroke="#2b050d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+        <polyline points="100,46 92,82 108,112 94,146 104,182 100,206" fill="none" stroke="#ffd9a8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+        <polyline points="96,100 70,116 60,138" fill="none" stroke="#2b050d" stroke-width="4" stroke-linecap="round"/>
+        <polyline points="104,132 130,148 140,168" fill="none" stroke="#2b050d" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <div class="halves" id="pomHalves" aria-hidden="true">
+        <div class="core-glow" id="coreGlow"></div>
+        <div class="half left" id="halfLeft"><svg viewBox="0 0 100 220"><use href="#pomHalfSym"/></svg></div>
+        <div class="half right" id="halfRight"><svg viewBox="0 0 100 220"><use href="#pomHalfSym"/></svg></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="intro-ui" id="introUI">
+    <span class="intro-eyebrow">🌙 بلندترین شب سال از راه رسید…</span>
+    <p class="intro-title">یک انارِ جادویی برای <span class="name">ریحانه جان</span>!</p>
+    <p class="intro-sub">این انار از شاخهٔ درخت یلدا برای تو چیده شده…<br>آماده‌ای ببینی داخلش چه سورپرایزی پنهان است؟</p>
+    <button class="drop-btn" id="dropBtn" type="button">🍎 انار را از درخت بینداز!</button>
+    <p class="intro-hint">یا روی خودِ انار بزن ✨</p>
+  </div>
+
+  <div class="flash" id="flash" aria-hidden="true"></div>
+</section>
+
+<!-- ======================= MAIN PAGE ======================= -->
+<main id="mainPage" aria-label="صفحهٔ اصلی تبریک شب یلدا برای ریحانه">
+  <div id="starsMain" aria-hidden="true"></div>
+
+  <header class="hero">
+    <span class="badge">🌙 شب یلدا مبارک • اولین شب زمستان</span>
+
+    <div class="hero-fruit">
+      <!-- برش هندوانه -->
+      <svg class="wm" viewBox="0 0 220 150" aria-hidden="true">
+        <path d="M8 18 A102 102 0 0 0 212 18 Z" fill="#1e6b34"/>
+        <path d="M20 18 A90 90 0 0 0 200 18 Z" fill="#e9f5d8"/>
+        <path d="M32 18 A78 78 0 0 0 188 18 Z" fill="#e01e37"/>
+        <path d="M32 18 A78 78 0 0 0 188 18 Z" fill="url(#pomSkin)" opacity=".35"/>
+        <g fill="#2b0a12">
+          <ellipse cx="70" cy="52" rx="4" ry="7" transform="rotate(-18 70 52)"/>
+          <ellipse cx="110" cy="68" rx="4" ry="7"/>
+          <ellipse cx="150" cy="52" rx="4" ry="7" transform="rotate(18 150 52)"/>
+          <ellipse cx="90" cy="34" rx="3.4" ry="6" transform="rotate(-10 90 34)"/>
+          <ellipse cx="130" cy="34" rx="3.4" ry="6" transform="rotate(10 130 34)"/>
+          <ellipse cx="110" cy="42" rx="3.4" ry="6"/>
+        </g>
+        <ellipse cx="78" cy="34" rx="16" ry="8" fill="#fff" opacity=".3" transform="rotate(-14 78 34)"/>
+      </svg>
+      <!-- انار اصلی؛ با کلیک منفجر می‌شود -->
+      <button class="pom-hero" id="mainPom" type="button" aria-label="انار را بزن تا دانه‌هایش ببارد">
+        <svg viewBox="0 0 200 220" aria-hidden="true"><use href="#pomWholeSym"/></svg>
+      </button>
+    </div>
+    <p class="tap-note">👆 روی انار بزن تا دانه‌های یاقوتی‌اش ببارد!</p>
+
+    <h1 class="yalda-title" aria-label="شب یلدا مبارک ریحانه جان">
+      <span class="w" style="animation-delay:.05s">شب</span>
+      <span class="w" style="animation-delay:.15s">یلدا</span>
+      <span class="w gold-text" style="animation-delay:.25s">مبارک،</span>
+      <span class="w reyhaneh-name" style="animation-delay:.4s">ریحانه</span>
+      <span class="w reyhaneh-name" style="animation-delay:.52s">جان!</span>
+    </h1>
+
+    <p class="hero-poem">
+      <span class="hemistich">یلدا، بلندترین شبِ سال است؛ اما روشناییِ لبخندِ تو از هر شبِ طولانی‌ای روشن‌تر است.</span>
+      <span class="hemistich">باشد که در این شبِ سرد، دلت گرم، سفره‌ات شیرین و لحظه‌هایت پُر از قصه و خنده باشد. 🌹</span>
+    </p>
+
+    <div class="cta-row">
+      <button class="cta cta-red" id="seedRainBtn" type="button">🍎 بارانِ دانه‌های انار</button>
+      <button class="cta cta-gold" id="falBtn" type="button">🔮 یک فال حافظ بگیر</button>
+      <button class="cta cta-ghost" id="replayBtn" type="button">↺ تماشای دوبارهٔ انیمیشن انار</button>
+    </div>
+  </header>
+
+  <section class="wishes" aria-label="آرزوهای شب یلدا برای ریحانه">
+    <article class="wish-card">
+      <span class="wish-icon">❤️</span>
+      <h3>گرمای دل</h3>
+      <p>در بلندترین شب سال، آرزو می‌کنم دلت همیشه از محبتِ عزیزانت گرم باشد و هیچ شبی برایت سرد و تنها نگذرد.</p>
+    </article>
+    <article class="wish-card">
+      <span class="wish-icon">🍉</span>
+      <h3>شیرینیِ لحظه‌ها</h3>
+      <p>مثل شیرینیِ هندوانه و دانه‌های انار، زندگی‌ات پر از لحظه‌های شیرین، خاطره‌های خوش و لبخندهای ماندگار باشد.</p>
+    </article>
+    <article class="wish-card">
+      <span class="wish-icon">✨</span>
+      <h3>آرزوهای برآورده</h3>
+      <p>هر آرزویی که امشب در دلت برای سال تازه داری، ستاره‌به‌ستاره نزدیک شود و یکی‌یکی به واقعیت برسد.</p>
+    </article>
+  </section>
+
+  <section class="fal-section" aria-labelledby="falTitle">
+    <h2 class="section-title" id="falTitle">🔮 فال حافظِ شب یلدا</h2>
+    <p class="section-sub">سنتِ قدیمیِ یلدا این است که سفره بچینی، انار بشکنی و دل به حافظ بسپاری… دکمهّ «یک فال حافظ بگیر» را بزن!</p>
+    <div class="fal-card" id="falCard">
+      <p class="fal-placeholder" id="falPlaceholder">🌙 فالِ تو اینجا آشکار می‌شود…</p>
+      <div class="sr-only" aria-live="polite" id="falLive"></div>
+    </div>
+  </section>
+
+  <footer class="signature">
+    <span class="rose">🌹</span>
+    <p class="for-her">برای ریحانه جان، با تمامِ عشق</p>
+    <p>شب یلدایت مبارک! باشد که سالِ پیشِ رو، پُر از نور، سلامتی و اتفاق‌های قشنگ باشد. 🍎✨</p>
+  </footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- ساخت ستاره و برف ---------- */
+  function makeStars(container, count){
+    if(!container) return;
+    var frag = document.createDocumentFragment();
+    for(var i=0;i<count;i++){
+      var s=document.createElement("span");
+      s.className="star";
+      var size=(Math.random()*2.2+0.8).toFixed(1);
+      s.style.width=size+"px"; s.style.height=size+"px";
+      s.style.left=(Math.random()*100)+"%";
+      s.style.top=(Math.random()*62)+"%";
+      s.style.setProperty("--tw",(Math.random()*2+1.6).toFixed(1)+"s");
+      s.style.animationDelay=(-Math.random()*3).toFixed(1)+"s";
+      frag.appendChild(s);
+    }
+    container.appendChild(frag);
+  }
+  makeStars(document.getElementById("starsIntro"), 90);
+  makeStars(document.getElementById("starsMain"), 70);
+
+  var stage=document.getElementById("introStage");
+  (function makeSnow(){
+    var n = reduceMotion ? 0 : 42;
+    for(var i=0;i<n;i++){
+      var f=document.createElement("span");
+      f.className="flake";
+      var size=(Math.random()*4+2.5).toFixed(1);
+      f.style.width=size+"px"; f.style.height=size+"px";
+      f.style.right=(Math.random()*100)+"%";
+      f.style.setProperty("--dur",(Math.random()*7+6).toFixed(1)+"s");
+      f.style.setProperty("--del",(-Math.random()*10).toFixed(1)+"s");
+      f.style.setProperty("--sway",((Math.random()*90-45)|0)+"px");
+      f.style.opacity=(Math.random()*.5+.4).toFixed(2);
+      stage.appendChild(f);
+    }
+  })();
+
+  /* ---------- صداهای کوتاه با WebAudio ---------- */
+  var audioCtx=null;
+  function ensureAudio(){
+    try{
+      if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      if(audioCtx.state==="suspended") audioCtx.resume();
+    }catch(e){ audioCtx=null; }
+  }
+  function tone(freqFrom,freqTo,dur,type,vol,when){
+    if(!audioCtx) return;
+    try{
+      var t=audioCtx.currentTime+(when||0);
+      var o=audioCtx.createOscillator(), g=audioCtx.createGain();
+      o.type=type; o.frequency.setValueAtTime(freqFrom,t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(freqTo,1),t+dur);
+      g.gain.setValueAtTime(vol,t);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t); o.stop(t+dur+.02);
+    }catch(e){}
+  }
+  function soundFall(){ tone(320,90,.45,"sine",.06,0); }
+  function soundThud(){ tone(110,38,.22,"sine",.35,0); tone(70,30,.3,"triangle",.22,.01); }
+  function soundCrack(){
+    tone(900,220,.09,"square",.10,0);
+    tone(1400,300,.08,"square",.07,.06);
+    tone(660,990,.18,"sine",.10,.12);
+    tone(880,1320,.22,"sine",.09,.20);
+    tone(1320,1760,.3,"sine",.07,.28);
+  }
+
+  /* ---------- عناصر صحنه ---------- */
+  var hang=document.getElementById("hangWrap");
+  var stem=document.getElementById("pomStem");
+  var pomWrap=document.getElementById("pomWrap");
+  var pomWhole=document.getElementById("pomWhole");
+  var pomCrack=document.getElementById("pomCrack");
+  var pomHalves=document.getElementById("pomHalves");
+  var halfLeft=document.getElementById("halfLeft");
+  var halfRight=document.getElementById("halfRight");
+  var coreGlow=document.getElementById("coreGlow");
+  var pomShadow=document.getElementById("pomShadow");
+  var introUI=document.getElementById("introUI");
+  var flash=document.getElementById("flash");
+  var mainPage=document.getElementById("mainPage");
+  var dropBtn=document.getElementById("dropBtn");
+  var animating=false;
+
+  function stagePoint(el){
+    var sr=stage.getBoundingClientRect(), r=el.getBoundingClientRect();
+    return {x:r.left-sr.left+r.width/2, y:r.top-sr.top+r.height/2, w:r.width, h:r.height, top:r.top-sr.top};
+  }
+
+  function spawnSnowPuff(cx,cy){
+    for(var i=0;i<22;i++){
+      var p=document.createElement("span");
+      p.className="snowpuff";
+      var size=6+Math.random()*14;
+      p.style.width=size+"px"; p.style.height=size+"px";
+      p.style.left=cx+"px"; p.style.top=cy+"px";
+      stage.appendChild(p);
+      var ang=Math.PI*(Math.random()*.9+.05);
+      var dist=50+Math.random()*110;
+      var dx=Math.cos(ang)*dist*(Math.random()<.5?-1:1);
+      var dy=-Math.abs(Math.sin(ang))*dist*.55 - 10;
+      p.animate([
+        {transform:"translate(-50%,-50%) scale(1)",opacity:1},
+        {transform:"translate(calc(-50% + "+dx+"px), calc(-50% + "+dy+"px)) scale(.4)",opacity:0}
+      ],{duration:650+Math.random()*450,easing:"cubic-bezier(.2,.8,.4,1)"})
+      .onfinish=(function(el){return function(){el.remove();}})(p);
+    }
+  }
+
+  function spawnSeedBurst(cx,cy,count){
+    var colors=["#ff2e4d","#ff5a6e","#ffb3c1","#f7c948","#ffdf8e","#e01e37"];
+    for(var i=0;i<count;i++){
+      var p=document.createElement("span");
+      p.className="burst-particle";
+      var size=7+Math.random()*10;
+      p.style.width=size+"px"; p.style.height=size+"px";
+      p.style.left=cx+"px"; p.style.top=cy+"px";
+      p.style.background="radial-gradient(circle at 35% 30%, #ffb3c1, "+colors[(Math.random()*colors.length)|0]+" 70%)";
+      stage.appendChild(p);
+      var ang=(Math.PI*2)*(i/count)+Math.random()*.5;
+      var dist=90+Math.random()*180;
+      var dx=Math.cos(ang)*dist, dy=Math.sin(ang)*dist*.8-60;
+      var rot=(Math.random()*360)|0;
+      p.animate([
+        {transform:"translate(-50%,-50%) rotate(0deg) scale(1)",opacity:1},
+        {transform:"translate(calc(-50% + "+(dx*.7)+"px), calc(-50% + "+(dy-50)+"px)) rotate("+rot+"deg) scale(1)",opacity:1,offset:.45},
+        {transform:"translate(calc(-50% + "+dx+"px), calc(-50% + "+(dy+170)+"px)) rotate("+(rot+180)+"deg) scale(.75)",opacity:0}
+      ],{duration:1100+Math.random()*700,easing:"cubic-bezier(.2,.7,.4,1)"})
+      .onfinish=(function(el){return function(){el.remove();}})(p);
+    }
+  }
+
+  function wait(ms){
+    return new Promise(function(res){ setTimeout(res, reduceMotion?Math.min(ms,60):ms); });
+  }
+
+  /* ---------- توالی اصلی انیمیشن ---------- */
+  async function dropSequence(){
+    if(animating) return;
+    animating=true;
+    ensureAudio();
+    dropBtn.disabled=true;
+
+    introUI.classList.add("gone");
+    hang.classList.remove("swaying");
+    /* موقعیت شروع را ثابت می‌کنیم تا WAAPI روی همان نقطه کار کند */
+    void hang.offsetWidth;
+    hang.style.transform="rotate(0deg)";
+
+    /* ساقه جدا می‌شود */
+    stem.animate([
+      {transform:"rotate(0deg) scaleY(1)",opacity:1},
+      {transform:"rotate(38deg) scaleY(.55)",opacity:0}
+    ],{duration:320,easing:"ease-in",fill:"forwards"});
+
+    /* محاسبهٔ فاصلهٔ سقوط تا زمین */
+    var start=stagePoint(hang);
+    var groundEl=stage.querySelector(".ground");
+    var gr=groundEl.getBoundingClientRect(), sr=stage.getBoundingClientRect();
+    var groundTop=gr.top-sr.top+window.innerHeight*0.045;
+    var fallDist=Math.max(160, groundTop-(start.top+start.h)-6);
+    var speedFactor=reduceMotion?0.05:1;
+
+    soundFall();
+    /* سایه روی زمین بزرگ‌تر و پررنگ‌تر می‌شود */
+    pomShadow.animate([
+      {transform:"scale(.35)",opacity:.45},
+      {transform:"scale(1.5)",opacity:.75}
+    ],{duration:720*speedFactor,easing:"cubic-bezier(.5,0,.9,.6)",fill:"forwards"});
+
+    /* سقوط با شتاب جاذبه + چرخش ملایم */
+    await hang.animate([
+      {transform:"translateY(0) rotate(0deg)"},
+      {transform:"translateY("+(fallDist*.72)+"px) rotate(11deg)",offset:.72},
+      {transform:"translateY("+fallDist+"px) rotate(-7deg)"}
+    ],{duration:780*speedFactor,easing:"cubic-bezier(.55,0,.85,.55)",fill:"forwards"}).finished.catch(function(){});
+
+    /* برخورد به زمین: پس‌زدگی برفی + لرزش صحنه */
+    var impact=stagePoint(pomWrap);
+    var landY=impact.y+impact.h*0.34;
+    spawnSnowPuff(impact.x,landY);
+    stage.animate([
+      {transform:"translateY(0)"},{transform:"translateY(7px)"},{transform:"translateY(-4px)"},{transform:"translateY(0)"}
+    ],{duration:340,easing:"ease-out"});
+    soundThud();
+
+    /* یک پرش کوچک */
+    await hang.animate([
+      {transform:"translateY("+fallDist+"px) rotate(-7deg)"},
+      {transform:"translateY("+(fallDist-26)+"px) rotate(4deg)",offset:.5},
+      {transform:"translateY("+fallDist+"px) rotate(0deg)"}
+    ],{duration:430*speedFactor,easing:"cubic-bezier(.3,.7,.4,1)",fill:"forwards"}).finished.catch(function(){});
+
+    /* له شدن لحظه‌ای + ترَک */
+    pomCrack.classList.add("show");
+    await pomWrap.animate([
+      {transform:"scale(1,1)"},
+      {transform:"scale(1.13,.8)",offset:.45},
+      {transform:"scale(1.05,.94)"}
+    ],{duration:260*speedFactor,easing:"ease-out",fill:"forwards"}).finished.catch(function(){});
+    soundCrack();
+
+    /* شکافتن انار به دو نیمه + هستهٔ نورانی دانه‌ها */
+    pomWhole.style.opacity="0";
+    pomCrack.style.opacity="0";
+    pomHalves.style.opacity="1";
+    var spread = window.innerWidth<560 ? 52 : 82;
+    halfLeft.animate([
+      {transform:"translateX(4px) rotate(0deg)"},
+      {transform:"translateX(-"+spread+"px) rotate(-26deg)"}
+    ],{duration:760*speedFactor,easing:"cubic-bezier(.2,1.3,.4,1)",fill:"forwards"});
+    /* نیمهٔ راست با scaleX(-1) آیینه‌ای است؛ در انیمیشن هم همان جهت را نگه می‌داریم */
+    halfRight.animate([
+      {transform:"scaleX(-1) translateX(4px) rotate(0deg)"},
+      {transform:"scaleX(-1) translateX(-"+spread+"px) rotate(-26deg)"}
+    ],{duration:760*speedFactor,easing:"cubic-bezier(.2,1.3,.4,1)",fill:"forwards"});
+    coreGlow.animate([
+      {transform:"translate(-50%,-50%) scale(.2)",opacity:.95},
+      {transform:"translate(-50%,-50%) scale(1.9)",opacity:1,offset:.55},
+      {transform:"translate(-50%,-50%) scale(1.45)",opacity:.9}
+    ],{duration:900*speedFactor,easing:"ease-out",fill:"forwards"});
+    spawnSeedBurst(impact.x,impact.y-10,42);
+    spawnSnowPuff(impact.x,landY);
+
+    await wait(1150);
+
+    /* فلش نور و ورود به صفحهٔ اصلی */
+    flash.animate([{opacity:0},{opacity:.95,offset:.35},{opacity:0}],{duration:850,easing:"ease-out"});
+    stage.classList.add("leaving");
+    mainPage.classList.add("open");
+    window.scrollTo({top:0,behavior:"auto"});
+    document.body.style.overflow="";
+    setTimeout(function(){ seedRain(55); }, 650);
+
+    await wait(1050);
+    stage.style.display="none";
+    animating=false;
+  }
+
+  function resetIntro(){
+    [hang,pomWrap,stem,halfLeft,halfRight,coreGlow,pomShadow,stage].forEach(function(el){
+      el.getAnimations().forEach(function(a){a.cancel();});
+    });
+    stage.style.display="";
+    stage.classList.remove("leaving");
+    mainPage.classList.remove("open");
+    pomWhole.style.opacity="";
+    pomCrack.classList.remove("show");
+    pomCrack.style.opacity="";
+    pomHalves.style.opacity="0";
+    hang.style.transform="";
+    pomWrap.style.transform="";
+    introUI.classList.remove("gone");
+    dropBtn.disabled=false;
+    void hang.offsetWidth;
+    hang.classList.add("swaying");
+    animating=false;
+    window.scrollTo({top:0,behavior:"auto"});
+  }
+
+  dropBtn.addEventListener("click",dropSequence);
+  hang.addEventListener("click",dropSequence);
+  hang.addEventListener("keydown",function(e){
+    if(e.key==="Enter"||e.key===" "){ e.preventDefault(); dropSequence(); }
+  });
+
+  /* ---------- صفحهٔ اصلی: باران دانه و انفجار انار ---------- */
+  function seedRain(count){
+    count=count||60;
+    for(var i=0;i<count;i++){
+      var s=document.createElement("span");
+      s.className="seed-rain";
+      var size=9+Math.random()*11;
+      s.style.width=size+"px"; s.style.height=(size*1.25)+"px";
+      s.style.left=(Math.random()*97)+"%";
+      s.style.setProperty("--dur",(Math.random()*2+2.6).toFixed(2)+"s");
+      s.style.setProperty("--del",(Math.random()*1.4).toFixed(2)+"s");
+      s.style.setProperty("--sway",((Math.random()*120-60)|0)+"px");
+      document.body.appendChild(s);
+      (function(el,delay){ setTimeout(function(){el.remove();}, (parseFloat(el.style.getPropertyValue("--dur"))||3.4)*1000 + delay*1000 + 400); })(s,parseFloat(s.style.getPropertyValue("--del"))||0);
+    }
+  }
+  document.getElementById("seedRainBtn").addEventListener("click",function(){ ensureAudio(); soundCrack(); seedRain(70); });
+
+  document.getElementById("mainPom").addEventListener("click",function(e){
+    ensureAudio(); soundCrack();
+    var cx=e.clientX||window.innerWidth/2, cy=e.clientY||window.innerHeight/3;
+    var colors=["#ff2e4d","#ff5a6e","#ffb3c1","#f7c948","#ffdf8e"];
+    for(var i=0;i<36;i++){
+      var p=document.createElement("span");
+      p.className="burst-dot";
+      var size=6+Math.random()*9;
+      p.style.width=size+"px"; p.style.height=size+"px";
+      p.style.left=cx+"px"; p.style.top=cy+"px";
+      p.style.background="radial-gradient(circle at 35% 30%, #ffb3c1, "+colors[(Math.random()*colors.length)|0]+" 70%)";
+      document.body.appendChild(p);
+      var ang=(Math.PI*2)*(i/36)+Math.random()*.4;
+      var dist=80+Math.random()*170;
+      var dx=Math.cos(ang)*dist, dy=Math.sin(ang)*dist*.85-50;
+      p.animate([
+        {transform:"translate(-50%,-50%) scale(1)",opacity:1},
+        {transform:"translate(calc(-50% + "+dx+"px), calc(-50% + "+dy+"px)) scale(1)",opacity:1,offset:.55},
+        {transform:"translate(calc(-50% + "+dx+"px), calc(-50% + "+(dy+180)+"px)) scale(.6)",opacity:0}
+      ],{duration:1000+Math.random()*600,easing:"cubic-bezier(.2,.7,.4,1)"})
+      .onfinish=(function(el){return function(){el.remove();}})(p);
+    }
+    this.animate([
+      {transform:"scale(1) rotate(0deg)"},
+      {transform:"scale(1.12,.86) rotate(-4deg)",offset:.4},
+      {transform:"scale(1) rotate(0deg)"}
+    ],{duration:380,easing:"ease-out"});
+  });
+
+  document.getElementById("replayBtn").addEventListener("click",resetIntro);
+
+  /* ---------- فال حافظ ---------- */
+  var verses=[
+    {lines:["الا یا ایّها الساقی اَدِر کأساً و ناوِلها","که عشق آسان نمود اوّل ولی افتاد مشکل‌ها"],meaning:"حافظ می‌گوید راهِ عشق و خواسته‌های بزرگ آسان به نظر می‌رسد، اما با کمی صبر و پشتکار، راه گشوده می‌شود. امشب نیتت را تازه نگه دار؛ گشایش در راه است."},
+    {lines:["یوسفِ گمگشته بازآید به کنعان، غم مخور","کُلبهٔ احزان شود روزی گلستان، غم مخور"],meaning:"این بیت نویدِ بازگشتِ شادی و پایانِ غم را می‌دهد. اگر دلت گرفته از دوری یا انتظاری، حافظ می‌گوید روزِ روشن در راه است؛ غم مخور."},
+    {lines:["دل می‌رود ز دستم، صاحب‌دلان خدا را","دردا که رازِ پنهان خواهد شد آشکارا"],meaning:"به‌زودی خبر یا نشانه‌ای آشکار می‌شود که منتظرش بودی. دل را آرام نگه دار؛ رازی که در دل داشتی، به‌وقتش روشن خواهد شد."},
+    {lines:["اگر آن تُرکِ شیرازی به دست آرد دلِ ما را","به خالِ هندویش بخشم سمرقند و بخارا را"],meaning:"فالِ شیرین و شادی‌بخشی است: با یک لبخند و مهربانی، دل‌ها به دست می‌آیند. امشب با عزیزانت همین شیرینی را تقسیم کن."},
+    {lines:["سحر بلبل حکایت با صبا کرد","که عشقِ رویِ گل با ما چه‌ها کرد"],meaning:"بوی بهار و خبرهای خوش در راه است. حافظ از شکفتن و تازه‌شدن می‌گوید؛ باشد که بهارِ زندگی‌ات زود فرا برسد."},
+    {lines:["درختِ دوستی بنشان که کامِ دل به بار آرد","نهالِ دشمنی بَرکَن که هیچ‌گاه نمی‌ماند"],meaning:"پیامِ امشبِ حافظ برای تو روشن است: دوستی و محبت بکار، که کامِ دل خواهد داد. هر کینه‌ای را رها کن و دل را برای سال تازه سبک نگه دار."}
+  ];
+  var lastVerse=-1;
+  var falBtn=document.getElementById("falBtn");
+  var falCard=document.getElementById("falCard");
+  var falLive=document.getElementById("falLive");
+  falBtn.addEventListener("click",function(){
+    var idx;
+    do{ idx=(Math.random()*verses.length)|0; }while(verses.length>1 && idx===lastVerse);
+    lastVerse=idx;
+    var v=verses[idx];
+    falCard.innerHTML='<p class="fal-verse"><span class="misra">«'+v.lines[0]+'»</span><span class="misra">«'+v.lines[1]+'»</span></p><p class="fal-meaning">'+v.meaning+"</p>";
+    falCard.classList.remove("show");
+    void falCard.offsetWidth;
+    falCard.classList.add("show");
+    falLive.textContent="فال حافظ: "+v.lines[0]+" "+v.lines[1];
+    ensureAudio(); tone(880,1320,.25,"sine",.05,0); tone(1174,1568,.3,"sine",.04,.12);
+    falCard.scrollIntoView({behavior:reduceMotion?"auto":"smooth",block:"center"});
+  });
+
+  /* کلیک روی انار آویزان هم کار کند */
+  hang.style.cursor="pointer";
+})();
+</script>
+</body>
+</html>
