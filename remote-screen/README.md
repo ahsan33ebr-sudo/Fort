@@ -403,6 +403,12 @@ remote-screen/
 ├── web/manifest.webmanifest, icon.svg
 ├── bootstrap.py           # پیکربندی یک‌بارهٔ گوشی برای استفادهٔ بدون صفحه
 ├── PLAN-B.md              # اگر پنل پیدا نمی‌شود: چهار مسیر جایگزین + نجات داده
+├── compute/               # استفاده از گوشی به‌عنوان «گرهٔ پردازشی» پروژه
+│   ├── serve_jobs.py      # سرور کارها (TCP + JSON) روی گوشی
+│   ├── hosts/send_job.py  # کلاینت برای کامپیوتر/برد کنترل
+│   ├── setup-compute-node.sh
+│   ├── COMPUTE-NODE.md    # چه ممکن است، الگوهای اتصال، توان واقعی SD665
+│   └── test_compute.py    # ۹ تست
 ├── BOOTSTRAP-CHECKLIST.txt  # چک‌لیست چاپی ۱۰ دقیقه‌ای
 ├── run.sh / run.bat       # اجرای سریع
 ├── setup-termux.sh        # آماده‌سازی گوشی دوم اندروید
@@ -412,8 +418,16 @@ remote-screen/
 ```
 
 ```bash
-python3 tests/test_bridge.py        # همه باید OK شوند
+python3 tests/test_bridge.py        # ۱۳ تست پل و رابط
+python3 compute/test_compute.py     # ۹ تست گرهٔ پردازشی
 ```
+
+### استفاده از گوشی به‌عنوان CPU پروژه
+
+اگر هدف «استفاده از پردازندهٔ گوشی برای پردازش کدهای سنگین و دادن داده به یک برد کنترل» است،
+پوشهٔ [`compute/`](compute/COMPUTE-NODE.md) یک گرهٔ کامل TCP/JSON دارد: روی گوشی
+`bash compute/setup-compute-node.sh` و از برد/کامپیوتر `{"job":"primes","n":5000000}`.
+محدودیت اصلی همان است: تا کد روی گوشی اجرا نشود، برد فقط بوت می‌شود و کاری نمی‌کند.
 
 هیچ وابستگی خارجی (pip/npm) لازم نیست؛ فقط پایتون ۳.۸+.
 
